@@ -77,6 +77,17 @@ Every result is checked against the **Result Presentation Standard (RPS-1)** bef
 - Older panel tools still work: `panel_set_analysis` becomes a simple result, `panel_show_report` shows a report panel, `panel_capture` and picking are unchanged.
 - Try it in a browser without Revit: serve `plugin/Panel/panel-view/` and open `index.html` (sample building), or run `node tools/canvas/make-demo-mesh.mjs` and open `index.html?mesh=tmp/demo-mesh.json` to exercise the real mesh path.
 
+### Modelling guidance for agents (`get_revit_guide`, prompts, Skills)
+
+Agents get told how the authoring tools really behave, so they stop creating wrong elements that look like success.
+
+- **Server instructions** carry the write protocol: look up levels and types first, pass `typeId`, pass an existing level's exact elevation, preview, then check the ids and warnings that come back and re-query.
+- **Tool descriptions** now state each create tool's traps (nearest-level matching, silent type fallback, ignored size fields, sill height for doors and windows, batches that are not atomic).
+- **Guides** in `server/guides/`: `modelling` (protocol, units, every current trap, errors and timeouts, modelling order) and `revit-concepts` (how a modeller thinks about the model).
+- **Skills** in `server/skills/`: `revit-session-bootstrap`, `revit-project-setup` (levels and grids), `revit-building-shell` (walls, floors, roof), `revit-place-openings` (doors, windows, components).
+- Every client can reach them three ways: the `get_revit_guide` tool, MCP resources (`revit-guide://modelling`, `revit-skill://…`) and MCP prompts (one per Skill, carrying the modelling guide). The Skill folders also work as-is in a Claude Code or Cursor skills folder.
+- Contributors (and coding agents) follow `AGENTS.md`: the Revit API rules for handlers, and the rule that a behaviour change updates the tool description, the guide and the Skills together.
+
 ### Model checks (server)
 
 Rule engine lives in the Node MCP server (`server/src/checks/`):
@@ -139,6 +150,7 @@ Prefer dedicated tools before `send_code_to_revit`. Coordinates and sizes are mi
 | `create_surface_based_element` | Floors, ceilings, roofs |
 | `create_structural_framing_system` | Beam system in a rectangular boundary |
 | `create_dimensions` | Dimension annotations |
+| `get_revit_guide` | Read before creating: modelling guide, units, current tool traps, and the modelling Skills |
 
 ### Edit & operate
 
@@ -268,10 +280,14 @@ dotnet build plugin/RevitMCPPlugin.csproj -c "Debug R26"
 │   ├── mcp-app/            # Schedule app UI (HTML/TS)
 │   ├── src/tools/          # MCP tools (incl. mep.ts)
 │   ├── src/mcpApp.ts       # App tool + UI resource
-│   └── src/checks/         # Rules, collector, engine, store, MCP tools
+│   ├── src/checks/         # Rules, collector, engine, store, MCP tools
+│   ├── src/guidance/       # Serves guides and Skills as resources, prompts, get_revit_guide
+│   ├── guides/             # Agent modelling guides (Markdown)
+│   └── skills/             # Agent Skills (SKILL.md per workflow)
 ├── plugin/                 # Revit add-in (socket bridge, MCP toggle)
 ├── commandset/             # Core Revit API commands
 ├── mep-commandset/         # MEP pipes / ducts / cable trays / fittings
+├── AGENTS.md               # Rules for coding agents and contributors (Revit API, guidance upkeep)
 ├── BACKLOG.md              # Parked ideas
 └── LICENSE
 ```

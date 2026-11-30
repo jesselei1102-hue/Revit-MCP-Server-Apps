@@ -5,7 +5,7 @@ import { withRevitConnection } from "../utils/ConnectionManager.js";
 export function registerCreateSurfaceBasedElementTool(server: McpServer) {
   server.tool(
     "create_surface_based_element",
-    "Create one or more surface-based elements in Revit such as floors, ceilings, or roofs. Supports batch creation with detailed parameters including family type ID, boundary lines, thickness, and level information. All units are in millimeters (mm).",
+    "Create floors, roofs or ceilings in Revit from a closed boundary, in millimetres. Thickness comes from the type. Roofs are created flat (no slopes). Ceilings need Revit 2022+. No holes. Read the guide first: get_revit_guide topic 'modelling'. Returns the created ids and warnings; each element is its own transaction, so on an error earlier items stay and later ones are skipped. Compare the ids returned with the count requested and read every warning; 'Successfully created 0 element(s)' is a failure.",
     {
       data: z
         .array(
@@ -20,7 +20,7 @@ export function registerCreateSurfaceBasedElementTool(server: McpServer) {
             typeId: z
               .number()
               .optional()
-              .describe("The ID of the family type to create."),
+              .describe("Type id from get_available_family_types. Always pass it: if missing or wrong, the tool silently uses the first type of that category it finds (a wrong id adds a 'Defaulted to' warning)."),
             boundary: z
               .object({
                 outerLoop: z
@@ -39,12 +39,12 @@ export function registerCreateSurfaceBasedElementTool(server: McpServer) {
                     })
                   )
                   .min(3)
-                  .describe("Array of line segments defining the boundary"),
+                  .describe("Closed loop of lines in order: each line starts where the previous one ends, and the last ends at the first start point. Coordinates in mm."),
               })
               .describe("Boundary definition with outer loop"),
-            thickness: z.number().describe("Thickness of the element"),
-            baseLevel: z.number().describe("Base level height"),
-            baseOffset: z.number().describe("Offset from the base level"),
+            thickness: z.number().describe("Ignored: the type sets thickness. Pick a typeId with the thickness you need."),
+            baseLevel: z.number().describe("Elevation in mm of an EXISTING level (copy it from your level lookup). The tool attaches the element to the level NEAREST this value and turns any difference into an offset, so a wrong number silently picks the wrong level."),
+            baseOffset: z.number().describe("Offset in mm from that level (usually 0)"),
           })
         )
         .describe("Array of surface-based elements to create"),

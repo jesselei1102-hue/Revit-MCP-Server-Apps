@@ -5,7 +5,7 @@ import { withRevitConnection } from "../utils/ConnectionManager.js";
 export function registerOperateElementTool(server: McpServer) {
   server.tool(
     "operate_element",
-    "Preferred over send_code_to_revit for acting on known element Ids: select, hide, delete, setColor, highlight, isolate, resetOverride, changeType. Do not write C# for these operations.",
+    "Preferred over send_code_to_revit for acting on known element Ids: select, hide, delete, setColor, highlight, isolate, resetOverride, changeType, setParameter. Do not write C# for these operations. Delete, ChangeType and SetParameter change the model: Delete also removes dependent elements (hosted doors, tags, views), so confirm with the user first; ChangeType needs a typeId of the same category; SetParameter writes an instance parameter by its display name, so read the name with get_element_data first.",
     {
       data: z
         .object({
