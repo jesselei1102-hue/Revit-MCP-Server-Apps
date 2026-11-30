@@ -5,7 +5,7 @@ import { withRevitConnection } from "../utils/ConnectionManager.js";
 export function registerDeleteElementTool(server: McpServer) {
   server.tool(
     "delete_element",
-    "Delete one or more elements from the Revit model by their element IDs.",
+    "Delete elements by id. Revit also deletes everything that depends on them (doors in a deleted wall, tags, dimensions, a level's views); the deleted count includes these. Before calling, tell the user what will be deleted and get a clear yes. Invalid ids open a dialog in Revit that blocks further calls until the user closes it, so check ids with get_element_data first.",
     {
       elementIds: z
         .array(z.string())

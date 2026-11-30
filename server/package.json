@@ -21,6 +21,8 @@
                 },
     "files":  [
                   "build",
+                  "guides",
+                  "skills",
                   "README.md"
               ],
     "repository":  {

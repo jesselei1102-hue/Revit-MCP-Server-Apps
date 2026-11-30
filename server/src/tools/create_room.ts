@@ -5,7 +5,7 @@ import { withRevitConnection } from "../utils/ConnectionManager.js";
 export function registerCreateRoomTool(server: McpServer) {
   server.tool(
     "create_room",
-    "Create and place rooms in Revit at specified locations. Rooms are placed within enclosed wall boundaries and can be named and numbered. The location point should be inside an enclosed area bounded by walls. All coordinates are in millimeters (mm).",
+    "Create and place rooms in Revit at specified locations. Rooms are placed within enclosed wall boundaries and can be named and numbered. The location point should be inside an enclosed area bounded by walls. All coordinates are in millimeters (mm). Create the enclosing walls first and pass levelId. A room Revit cannot place is skipped without a warning, so compare the rooms returned with the rooms requested. Area in the result is in square feet (0 = not enclosed). Numbers are made unique silently: compare Number with RequestedNumber.",
     {
       data: z
         .array(
@@ -29,7 +29,7 @@ export function registerCreateRoomTool(server: McpServer) {
             levelId: z
               .number()
               .optional()
-              .describe("Revit Level ElementId. If not provided, uses the nearest level to the Z coordinate"),
+              .describe("Level id. Always pass it: without it the nearest level to z is used."),
             upperLimitId: z
               .number()
               .optional()
