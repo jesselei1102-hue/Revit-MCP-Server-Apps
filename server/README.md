@@ -57,6 +57,7 @@ Prefer dedicated tools before `send_code_to_revit`. Lengths and sizes are millim
 | Tool | Description |
 | ---- | ----------- |
 | `select_elements` / `zoom_to_elements` / `open_view` / `export_views` / `color_elements` | Navigate and export |
+| `load_family` | Load local `.rfa` (absolute path; not Autodesk cloud) |
 | `create_grid` / `create_level` / `create_room` / `create_dimensions` | Grids, levels, rooms, dims |
 | `create_point_based_element` / `create_line_based_element` / `create_surface_based_element` | Place elements |
 | `create_structural_framing_system` | Beam system |

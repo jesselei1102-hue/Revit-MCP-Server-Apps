@@ -4,7 +4,7 @@
 
 Based on [mcp-servers-for-revit](https://github.com/mcp-servers-for-revit/mcp-servers-for-revit).
 
-This fork keeps the original Revit MCP bridge (server + plugin + command set) and adds **MCP Apps UI**, **model checks**, **MEP tools** (pipes, ducts, cable trays, fittings), **Revit 2027** support, and tools for querying, navigating, and editing the model from Cursor / other MCP clients.
+This fork keeps the original Revit MCP bridge (server + plugin + command set) and adds **MCP Apps UI**, **model checks**, **MEP tools** (pipes, ducts, cable trays, fittings), **`load_family` for local `.rfa`**, **Revit 2027** support, and tools for querying, navigating, and editing the model from Cursor / other MCP clients.
 
 The Schedule App is a **HITL (human-in-the-loop) workflow**: the AI opens and loads model data; **you** review, filter, edit, run checks, and confirm before writes go back to Revit.
 
@@ -77,6 +77,15 @@ Every result is checked against the **Result Presentation Standard (RPS-1)** bef
 - Older panel tools still work: `panel_set_analysis` becomes a simple result, `panel_show_report` shows a report panel, `panel_capture` and picking are unchanged.
 - Try it in a browser without Revit: serve `plugin/Panel/panel-view/` and open `index.html` (sample building), or run `node tools/canvas/make-demo-mesh.mjs` and open `index.html?mesh=tmp/demo-mesh.json` to exercise the real mesh path.
 
+### Load local families (`load_family`)
+
+Agents can load **local** Revit family files into the open project — the API equivalent of **Insert → Load Family**, not **Load Autodesk Family** (cloud has no public API).
+
+- Pass absolute Windows paths to `.rfa` files (for example under `%ProgramData%\Autodesk\RVT 2027\Libraries\…`).
+- Optional `symbolName` loads one type / Type Catalog entry instead of the whole family.
+- Optional `overwriteExisting` controls whether a changed, already-loaded family is replaced (quiet `IFamilyLoadOptions`, no UI prompts).
+- Returns family / type ids for `create_point_based_element` and the other create tools. Confirm with `get_available_family_types` if needed.
+
 ### Modelling guidance for agents (`get_revit_guide`, prompts, Skills)
 
 Agents get told how the authoring tools really behave, so they stop creating wrong elements that look like success.
@@ -138,14 +147,15 @@ Prefer dedicated tools before `send_code_to_revit`. Coordinates and sizes are mi
 | `export_views` | Export views / sheets to image, PDF, or schedule CSV |
 | `color_elements` | Color by category + parameter value in the current view |
 
-### Create
+### Create & load
 
 | Tool | Description |
 | ---- | ----------- |
+| `load_family` | Load local `.rfa` (absolute path; not Autodesk cloud). Optional type name / overwrite |
 | `create_grid` | Grid system (X/Y, alphabetic or numeric) |
 | `create_level` | Levels at elevations |
 | `create_room` | Place rooms |
-| `create_point_based_element` | Doors, windows, furniture, … |
+| `create_point_based_element` | Doors, windows, furniture, … (type must already be loaded) |
 | `create_line_based_element` | Walls, beams, … |
 | `create_surface_based_element` | Floors, ceilings, roofs |
 | `create_structural_framing_system` | Beam system in a rectangular boundary |

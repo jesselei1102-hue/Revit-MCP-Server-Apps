@@ -19,6 +19,11 @@
       "assemblyPath": "RevitMCPCommandSet.dll"
     },
     {
+      "commandName": "load_family",
+      "description": "Load local .rfa family files into the active document",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
       "commandName": "get_current_view_elements",
       "description": "get current view elements",
       "assemblyPath": "RevitMCPCommandSet.dll"
