@@ -4,7 +4,7 @@
 
 Based on [mcp-servers-for-revit](https://github.com/mcp-servers-for-revit/mcp-servers-for-revit).
 
-This fork keeps the original Revit MCP bridge (server + plugin + command set) and adds **MCP Apps UI**, **model checks**, **MEP tools** (pipes, ducts, cable trays, fittings), **`load_family` for local `.rfa`**, **Revit 2027** support, and tools for querying, navigating, and editing the model from Cursor / other MCP clients.
+This fork keeps the original Revit MCP bridge (server + plugin + command set) and adds **MCP Apps UI**, **model checks**, **floating 3D Agent Canvas with rich spatial overlays**, **native Route Analysis (`PathOfTravel`)**, **Spatial Compliance & AVF heatmap tools**, **MEP tools** (pipes, ducts, cable trays, fittings), **`load_family` for local `.rfa`**, **Revit 2027** support, and tools for querying, navigating, and editing the model from Cursor / other MCP clients.
 
 The Schedule App is a **HITL (human-in-the-loop) workflow**: the AI opens and loads model data; **you** review, filter, edit, run checks, and confirm before writes go back to Revit.
 
@@ -59,23 +59,42 @@ MCP Apps and normal MCP tools solve different jobs. Use both. The Schedule App i
 
 **Rule of thumb:** HITL table / check review → MCP Apps; hands-off automation → tools. Open the Schedule App, then let tools handle scripted follow-ups.
 
-### Agent Canvas · model-first results (`canvas_show_result`)
+### Agent Canvas · floating 3D model-first viewer (`canvas_show_result`)
 
-The dockable **Agent Canvas** pane shows an agent's answer *in the building*, not as a dashboard. The agent sends a **Result Spec** (`revit-result/1`) and chooses the layout for the question:
+The **Agent Canvas** runs in a **modeless floating WPF window** (default up to `1280×840`, resizable, maximizable, multi-monitor friendly, with `Pin on Top` and `Reload` controls, hidden on close so WebView2 stays warm). It shows an agent's answer *in the building*, not as a dashboard. The agent sends a **Result Spec** (`revit-result/1`) and chooses the layout for the question:
 
 | Question | Layout the agent picks |
 | --- | --- |
 | Whole-model screening, few failures (e.g. "check clear height everywhere") | **Model focus**, only failures over an X-ray of the building, levels exploded, measured heights drawn in the model |
 | One storey, mixed results (e.g. fire doors on Level 2) | **Model and list**, cut at that storey, items beside the model |
-| 2–8 issues to walk through (review prep, client walk) | **Walk-through**: one stop per issue, each cut at its storey |
+| 2–8 issues to walk through (review prep, client walk) | **Walk-through**: one stop per issue, with Spotlight adaptive cutaway & steel-blue causing-element highlights |
 | Everything passes | **Model focus**, whole building with the results in the pass colour |
 
 Every result is checked against the **Result Presentation Standard (RPS-1)** before it is drawn — plain-language answer first, a legend that says what each colour means, the rule and data source, what was not checked. A result that breaks a rule is not shown; the agent gets the list back to fix.
 
+**Unified 3D Analysis Overlays (`revit-result/1`)** — all spatial, route, and clearance analyses render directly in the 3D viewer:
+
+- **`subjects[].paths[]`** — Glowing 3D evacuation / travel-path tubes with directional arrowheads, start pins, green exit beacons, and `deadEndIndex` crimson-to-amber dead-end splits.
+- **`subjects[].clearances[]`** — Exact 3D pinch-point caliper rods and end caps for vertical headroom, horizontal clear width, and exit-door separation.
+- **`subjects[].polygons[]`** — Exact non-rectangular room/space/compartment floor polygons and raised perimeter outlines.
+- **`subjects[].links[]`** — Elevated 3D adjacency arcs connecting rooms through doors or shared walls.
+- **`spec.heatmap`** — Green → amber → red 3D compliance heat maps (`discs` or `columns`), mirroring Revit AVF right inside the canvas.
+- **`subjects[].geometry`** — Translucent derived clearance/clash boxes with X/Y/Z 3D dimension lines and `related[]` steel-blue causing-element highlights.
+
 - Page: `plugin/Panel/panel-view/index.html` with the built-in viewer `canvas/viewer.js` (Three.js r128, offline). The previous page is kept as `classic.html`.
-- Mesh export now carries each element's **level** and the model's **level list**, so the canvas can stack, explode or cut by storey.
-- Older panel tools still work: `panel_set_analysis` becomes a simple result, `panel_show_report` shows a report panel, `panel_capture` and picking are unchanged.
+- Mesh export carries each element's **level**, **level list**, and full stair/railing geometry (suppressing stair AABB proxies when real runs/landings exist), so Spotlight framing, cutaways, and exploded views stay unobstructed.
+- Older panel tools still work: `panel_set_analysis` becomes a simple result, `panel_show_report` shows a report panel, `panel_capture` (thread-safe) and picking work out of the box.
 - Try it in a browser without Revit: serve `plugin/Panel/panel-view/` and open `index.html` (sample building), or run `node tools/canvas/make-demo-mesh.mjs` and open `index.html?mesh=tmp/demo-mesh.json` to exercise the real mesh path.
+
+### Route Analysis & Spatial Code Compliance (`PathOfTravel`, Spatial Geometry & AVF)
+
+Built-in Revit API tools designed for egress, headroom, adjacency, and code-compliance checking (all lengths and coordinates in **millimeters**, with `dryRun` support on mutating tools and direct 3D visualization in Agent Canvas):
+
+- **Route Analysis (8 tools)** — Wraps `Autodesk.Revit.DB.Analysis.PathOfTravel` and `RouteAnalysisSettings`: inspect/edit analysis zone offsets & ignored categories, query/create/update paths (`single`, `multiple`, `mapped`), run read-only `FindShortestPaths` / `FindStartsOfLongestPathsFromRooms` from rooms or explicit starts to exit points/doors, edit waypoints, and toggle Reveal Obstacles Mode.
+- **Spatial Boundaries (`get_spatial_boundaries`)** — Extracts `Room` and `Space` boundary loops via `SpatialElement.GetBoundarySegments`, returning vertices, bounding walls/separation lines, areas, volumes, and compliance parameters.
+- **Room–Door & Shared-Wall Adjacency Graph (`build_spatial_adjacency_graph`)** — Connects rooms through doors (`FromRoom`/`ToRoom` + geometric `±FacingOrientation` fallback for curtain-wall doors) and shared boundaries, reporting clear/MOE door widths, swing directions, zero-door/single-door/inner rooms, and exit-door separation checks.
+- **Exact 3D Solid/Face Clearance (`measure_element_clearance`)** — Fast `BoundingBoxXYZ` broad-phase refined with exact `Solid`/`Face` geometry for vertical headroom (`above`/`below`), horizontal clear width, 3D separation, and solid intersections.
+- **Native Revit AVF Visualization (`show_analysis_visualization`, `clear_analysis_visualization`)** — Writes compliance heat maps or violation markers directly into Revit plan/3D views via `SpatialFieldManager`, `AnalysisResultSchema`, and `AnalysisDisplayStyle`.
 
 ### Load local families (`load_family`)
 
@@ -85,6 +104,12 @@ Agents can load **local** Revit family files into the open project — the API e
 - Optional `symbolName` loads one type / Type Catalog entry instead of the whole family.
 - Optional `overwriteExisting` controls whether a changed, already-loaded family is replaced (quiet `IFamilyLoadOptions`, no UI prompts).
 - Returns family / type ids for `create_point_based_element` and the other create tools. Confirm with `get_available_family_types` if needed.
+
+### Stairs and railings (`create_stair`, `create_railing`)
+
+- **`get_stair_types` / `get_railing_types`** — list system type ids (not loadable families).
+- **`create_stair`** — stairs between two existing levels (`StairsEditScope` + `StairsRun.CreateStraightRun`). Modes: straight run; **`layout: u_turn`** with automatic mid-landings (optional `intermediateLevelIds` for multi-storey); or explicit **`runs[]`** with automatic landings between runs. Optional width, justification, stairs type, railing type. Spiral / sketched landings not supported.
+- **`create_railing`** — `on_stairs` (host to a Stairs/Ramp id) or `path` (polyline on a level). Millimetres.
 
 ### Modelling guidance for agents (`get_revit_guide`, prompts, Skills)
 
@@ -152,6 +177,9 @@ Prefer dedicated tools before `send_code_to_revit`. Coordinates and sizes are mi
 | Tool | Description |
 | ---- | ----------- |
 | `load_family` | Load local `.rfa` (absolute path; not Autodesk cloud). Optional type name / overwrite |
+| `get_stair_types` / `get_railing_types` | List StairsType / RailingType ids |
+| `create_stair` | Straight / U-turn multi-flight / explicit multi-run stairs (optional railings) |
+| `create_railing` | Railings on a stair/ramp, or along a plan path on a level |
 | `create_grid` | Grid system (X/Y, alphabetic or numeric) |
 | `create_level` | Levels at elevations |
 | `create_room` | Place rooms |
@@ -184,6 +212,29 @@ Prefer dedicated tools before `send_code_to_revit`. Coordinates and sizes are mi
 | `create_pipe_*_fitting` | Pipe elbow, transition, union, tee, cross, takeoff |
 | `create_duct_*_fitting` | Duct elbow, transition, union, tee, cross, takeoff |
 | `create_elbow_fitting` / `create_transition_fitting` / `create_union_fitting` / `create_tee_fitting` / `create_cross_fitting` | Cable tray fittings |
+
+### Route Analysis (`PathOfTravel` & `RouteAnalysisSettings`)
+
+| Tool | Description |
+| ---- | ----------- |
+| `get_route_analysis_settings` | Read analysis zone offsets (mm), minimum length, `ignoreImports`, ignored/excluded categories, and view Reveal Obstacles state |
+| `set_route_analysis_settings` | Update analysis zone offsets, ignored categories (by ID or `BuiltInCategory`/name), `ignoreImports`, and Reveal Obstacles mode (`dryRun` supported) |
+| `get_paths_of_travel` | List existing `PathOfTravel` elements with lengths (mm/m), travel time, from/to rooms, waypoints, and polyline vertices |
+| `create_path_of_travel` | Create `single`, paired `multiple`, or Cartesian `mapped` paths in a floor plan view (`dryRun` supported) |
+| `find_shortest_paths` | Run Revit's native read-only `FindShortestPaths` / `FindStartsOfLongestPathsFromRooms` from rooms or starts to exit points/doors, with `maxDistanceMm` threshold & optional creation |
+| `update_paths_of_travel` | Recalculate existing paths via `UpdateMultiple` or move start/end points & line style (`dryRun` supported) |
+| `modify_path_of_travel_waypoints` | Get, insert, set, or remove intermediate waypoints and recalculate (`dryRun` supported) |
+| `set_reveal_obstacles_mode` | Query or toggle Reveal Obstacles Mode on a floor plan view |
+
+### Spatial Compliance & AVF Visualization
+
+| Tool | Description |
+| ---- | ----------- |
+| `get_spatial_boundaries` | Extract `Room` / `Space` boundary loops, bounding elements (walls/separation lines), areas, volumes, and compliance parameters |
+| `build_spatial_adjacency_graph` | Build Room–Door and Room–Room shared-wall connectivity graph with clear/MOE door widths, swing directions, inner/zero-door rooms, and exit separation checks |
+| `measure_element_clearance` | Measure exact 3D Solid/Face clearances, vertical headroom (`above`/`below`), horizontal clear widths, and solid intersections against `minClearanceMm` |
+| `show_analysis_visualization` | Render native Revit AVF compliance heat maps or violation markers (`SpatialFieldManager` + `AnalysisResultSchema`) in plan or 3D views (`dryRun` supported) |
+| `clear_analysis_visualization` | Clear AVF `SpatialFieldManager` overlays from a view or all views |
 
 ### Model checks
 
@@ -230,7 +281,7 @@ You need **Node.js 20+**, **Revit 2020–2027**, and an MCP client that can show
 ### 1. Revit add-in
 
 1. Close Revit.
-2. From the [latest release](https://github.com/jesselei1102-hue/Revit-MCP-Server-Apps/releases/latest), download the zip for your Revit year. The name looks like `mcp-servers-for-revit-v1.1.0-Revit2026.zip`.
+2. From the [latest release](https://github.com/jesselei1102-hue/Revit-MCP-Server-Apps/releases/latest), download the zip for your Revit year. The name looks like `mcp-servers-for-revit-v1.2.0-Revit2027.zip`.
 3. Unzip it into that year's Addins folder:
 
 ```

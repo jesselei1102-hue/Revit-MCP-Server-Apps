@@ -2635,6 +2635,9 @@ namespace revit_mcp_plugin.Panel
             if (instance == null || result == null || marker == null)
                 return false;
 
+#if !REVIT2023_OR_GREATER
+            return false;
+#else
             SymbolGeometryId symbolId = null;
             GeometryElement symbolGeom = null;
             try
@@ -2684,8 +2687,10 @@ namespace revit_mcp_plugin.Panel
             }
 
             return StampCachedSymbol(cached, combined, result, marker, elementBudgetOverride);
+#endif
         }
 
+#if REVIT2023_OR_GREATER
         static int SymbolShapeSignature(GeometryElement geometry)
         {
             int hash = 17;
@@ -2728,6 +2733,7 @@ namespace revit_mcp_plugin.Panel
             Walk(geometry, 0);
             return hash;
         }
+#endif
 
         static bool StampCachedSymbol(
             CachedSymbolMesh cached,

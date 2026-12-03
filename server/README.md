@@ -58,6 +58,8 @@ Prefer dedicated tools before `send_code_to_revit`. Lengths and sizes are millim
 | ---- | ----------- |
 | `select_elements` / `zoom_to_elements` / `open_view` / `export_views` / `color_elements` | Navigate and export |
 | `load_family` | Load local `.rfa` (absolute path; not Autodesk cloud) |
+| `get_stair_types` / `get_railing_types` | List stair / railing system types |
+| `create_stair` / `create_railing` | Straight / U-turn / multi-run stairs; railings on stair or path |
 | `create_grid` / `create_level` / `create_room` / `create_dimensions` | Grids, levels, rooms, dims |
 | `create_point_based_element` / `create_line_based_element` / `create_surface_based_element` | Place elements |
 | `create_structural_framing_system` | Beam system |
@@ -77,6 +79,20 @@ Prefer dedicated tools before `send_code_to_revit`. Lengths and sizes are millim
 | `create_mep_fitting` and `create_*_fitting` | Elbow, transition, union, tee, cross, takeoff |
 
 Requires the Revit add-in **v1.1.0+** with `RevitMCPMEPCommandSet` installed.
+
+### Route Analysis & Spatial Compliance (v1.2.0+)
+
+| Tool | Description |
+| ---- | ----------- |
+| `get_route_analysis_settings` / `set_route_analysis_settings` | Read or update `RouteAnalysisSettings` (analysis zone offsets, ignored categories, `ignoreImports`, Reveal Obstacles) |
+| `get_paths_of_travel` / `create_path_of_travel` / `update_paths_of_travel` | Query, create (`single`, `multiple`, `mapped`), or recalculate `PathOfTravel` elements (`dryRun` supported) |
+| `find_shortest_paths` | Native read-only `FindShortestPaths` / `FindStartsOfLongestPathsFromRooms` to exit points or door IDs |
+| `modify_path_of_travel_waypoints` / `set_reveal_obstacles_mode` | Edit path waypoints or toggle Reveal Obstacles Mode |
+| `get_spatial_boundaries` | Extract `Room` / `Space` boundary loops, bounding elements, areas, and compliance parameters |
+| `build_spatial_adjacency_graph` | Build Room–Door and shared-wall adjacency graph (clear door widths, swings, inner rooms, exit separation) |
+| `measure_element_clearance` | Exact 3D Solid/Face headroom, horizontal clear width, separation, and intersection checks |
+| `show_analysis_visualization` / `clear_analysis_visualization` | Render or clear native Revit AVF compliance heat maps / violation markers (`SpatialFieldManager`) |
+| `canvas_show_result` | Display results in the floating 3D Agent Canvas with `paths`, `clearances`, `polygons`, `links`, `heatmap`, and `geometry` overlays |
 
 ### Checks, Apps, storage
 

@@ -66,8 +66,13 @@ namespace revit_mcp_plugin.Panel
                     continue;
                 try { Mix(PanelElementIds.GetValue(element.Id)); }
                 catch (Exception) { continue; }
+#if REVIT2022_OR_GREATER
                 try { MixGuid(element.VersionGuid); }
                 catch (Exception) { Mix(0); }
+#else
+                try { MixString(element.UniqueId, Mix); }
+                catch (Exception) { Mix(0); }
+#endif
 
                 if (element is RevitLinkInstance link)
                     MixLink(link, Mix, MixGuid);
@@ -185,8 +190,13 @@ namespace revit_mcp_plugin.Panel
                     continue;
                 try { mix(PanelElementIds.GetValue(inner.Id)); }
                 catch (Exception) { continue; }
+#if REVIT2022_OR_GREATER
                 try { mixGuid(inner.VersionGuid); }
                 catch (Exception) { mix(0); }
+#else
+                try { MixString(inner.UniqueId, mix); }
+                catch (Exception) { mix(0); }
+#endif
             }
         }
 
