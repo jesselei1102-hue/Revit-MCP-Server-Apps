@@ -53,8 +53,7 @@ namespace revit_mcp_plugin.Panel
         public void PostWebMessage(string json)
         {
             WebView2 target = _webView;
-
-            if (target?.CoreWebView2 == null)
+            if (target == null || !_webViewStarted)
             {
                 WritePanelLog("post_web_message_skipped webview_not_ready");
                 return;
@@ -64,7 +63,15 @@ namespace revit_mcp_plugin.Panel
 
             void Send()
             {
-                try { target.CoreWebView2?.PostWebMessageAsJson(json); }
+                try
+                {
+                    if (target.CoreWebView2 == null)
+                    {
+                        WritePanelLog("post_web_message_skipped corewebview2_null");
+                        return;
+                    }
+                    target.CoreWebView2.PostWebMessageAsJson(json);
+                }
                 catch (Exception ex) { WritePanelLog("post_web_message_failed: " + ex.Message); }
             }
 
@@ -178,16 +185,25 @@ namespace revit_mcp_plugin.Panel
         /// <summary>Re-load panel-view/index.html from disk (cache-bust for JS/CSS fixes).</summary>
         public void ReloadWebView()
         {
-            try
+            WebView2 target = _webView;
+            if (target == null || !_webViewStarted) return;
+
+            void Reload()
             {
-                if (_webView?.CoreWebView2 == null) return;
-                _webView.CoreWebView2.Navigate("https://panel.local/index.html");
-                WritePanelLog("webview_reload host=panel.local");
+                try
+                {
+                    if (target.CoreWebView2 == null) return;
+                    target.CoreWebView2.Navigate("https://panel.local/index.html");
+                    WritePanelLog("webview_reload host=panel.local");
+                }
+                catch (Exception ex)
+                {
+                    WritePanelLog("webview_reload_failed: " + ex.Message);
+                }
             }
-            catch (Exception ex)
-            {
-                WritePanelLog("webview_reload_failed: " + ex.Message);
-            }
+
+            if (target.Dispatcher.CheckAccess()) Reload();
+            else target.Dispatcher.InvokeAsync(Reload);
         }
 
         private FrameworkElement EnsureWebView()

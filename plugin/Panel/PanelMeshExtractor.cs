@@ -1106,6 +1106,32 @@ namespace revit_mcp_plugin.Panel
                 else
                 {
                     EmitGeometryElement(geometry, transform ?? Transform.Identity, 0, result, info, cutContext);
+                    // Railings often keep their rail solids on TopRail / HandRail child elements.
+                    if (element is Autodesk.Revit.DB.Architecture.Railing railing && result.TotalVertices == baseVertex)
+                    {
+                        Document rDoc = element.Document;
+                        var railPartIds = new List<ElementId>();
+                        try
+                        {
+                            if (railing.TopRail != null && railing.TopRail != ElementId.InvalidElementId)
+                                railPartIds.Add(railing.TopRail);
+                            IList<ElementId> handIds = railing.GetHandRails();
+                            if (handIds != null) railPartIds.AddRange(handIds);
+                        }
+                        catch (Exception) { /* best-effort rail children */ }
+
+                        foreach (ElementId partId in railPartIds)
+                        {
+                            try
+                            {
+                                Element part = rDoc?.GetElement(partId);
+                                GeometryElement partGeom = part?.get_Geometry(options);
+                                if (partGeom != null)
+                                    EmitGeometryElement(partGeom, transform ?? Transform.Identity, 0, result, info, cutContext);
+                            }
+                            catch (Exception) { /* skip bad rail sub-element */ }
+                        }
+                    }
                     FlushDeferredCuts(result, info, cutContext, -1);
                 }
 
@@ -1268,6 +1294,14 @@ namespace revit_mcp_plugin.Panel
             if (cat.IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (cat.IndexOf("Window", StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (cat.IndexOf("Parking", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            // Stairs / Runs / Landings: an AABB proxy buries stepped flights and column clashes inside a solid cube.
+            switch (BicOf(element))
+            {
+                case BuiltInCategory.OST_Stairs:
+                case BuiltInCategory.OST_StairsRuns:
+                case BuiltInCategory.OST_StairsLandings:
+                    return true;
+            }
             // MEP: AABB proxies at elbows look like gaps; keep real solids (higher face budget below).
             // Built-in category id — Category.Name is localized (管道 / 管件) and will not contain "Pipe".
             if (NeedsFineGeometry(element)) return true;

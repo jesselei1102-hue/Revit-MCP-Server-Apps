@@ -5,17 +5,18 @@
  *   - loadSample(building): the synthetic "Harbour Lane Offices" used for the browser demo
  * A Result Spec (RPS-1, sections B and G) then decides what is shown:
  *   show:    "failures-only" (Failures) | "in-context" (Shell + fails) | "everything" (Full model)
- *   levels:  "stacked" | "exploded" | "cut" (at the spec's level, 1.25 m above its floor)
- *   overlays: "measure" draws floor-to-obstruction dimensions with the required height
- * Subjects take status inks; context is a warm clay model (after Pascal Editor's "Paper" theme)
- * or, in failures-only, an X-ray of the building so the place stays recognisable.
+ *   levels:  "stacked" | "exploded" | "cut" (at the spec's level, adaptive above focused subjects)
+ *   focus:   Spotlight isolation when a subject is selected — ghosts obstructing walls/slabs,
+ *            highlights related causing elements in steel-blue, and keeps the issue unmistakable.
+ *   overlays: "measure" draws 3D dimensions (vertical or horizontal) with rule thresholds.
  *
  * Coordinates (metres): Revit/plan x -> x (east), plan y -> -z (north), height -> y.
  */
 (function () {
   "use strict";
-  const FT = 0.3048, LOW_WALL = 1.25, CUT_H = 1.25;
+  const FT = 0.3048, LOW_WALL = 1.25, CUT_H = 1.25, ELEV_PAIR_TOL = 0.45;
   const STATUSES = ["fail", "attention", "pass", "info", "cat1", "cat2"];
+  const PROBLEM_SET = new Set(["fail", "attention", "cat1", "cat2"]);
   const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   function col(n, fb) { let c; try { c = new THREE.Color(cssVar(n) || fb); } catch (_) { c = new THREE.Color(fb); } return c.convertSRGBToLinear(); }
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -58,7 +59,6 @@
       return "generic";
     }
     if (/^parts?$|assembl(?:y|ies)|部件|组合/.test(c)) return "generic";
-    // Last-chance name hints when the category is unfamiliar.
     if (/elevator|escalator|电梯|自动扶梯/.test(h)) return "vertical";
     if (/stair run|stair landing|梯段|楼梯/.test(h)) return "stair";
     return "other";
@@ -75,30 +75,31 @@
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.95;
+    renderer.toneMappingExposure = 0.96;
     renderer.domElement.setAttribute("aria-hidden", "true");
     container.prepend(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const persp = new THREE.PerspectiveCamera(32, W() / Math.max(1, H()), 0.3, 4000);
+    const persp = new THREE.PerspectiveCamera(32, W() / Math.max(1, H()), 0.15, 4000);
     const ortho = new THREE.OrthographicCamera(-30, 30, 20, -20, 0.1, 4000);
     let camera = persp;
     const controls = new THREE.OrbitControls(persp, renderer.domElement);
-    Object.assign(controls, { enableDamping: true, dampingFactor: 0.12, screenSpacePanning: true, maxPolarAngle: Math.PI * 0.495, minDistance: 2, maxDistance: 2000 });
+    Object.assign(controls, { enableDamping: true, dampingFactor: 0.12, screenSpacePanning: true, maxPolarAngle: Math.PI * 0.495, minDistance: 0.5, maxDistance: 2000 });
     const orthoControls = new THREE.OrbitControls(ortho, renderer.domElement);
     Object.assign(orthoControls, { enableRotate: false, screenSpacePanning: true, enabled: false });
     orthoControls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
 
-    scene.add(new THREE.HemisphereLight(0xfff5d9, 0xb3a98e, 0.75), new THREE.AmbientLight(0xfff9eb, 0.32));
-    const fill = new THREE.DirectionalLight(0xdde5ff, 0.35); scene.add(fill);
-    const sun = new THREE.DirectionalLight(0xfff1c8, 1.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; scene.add(sun, sun.target);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.18 }));
+    scene.add(new THREE.HemisphereLight(0xfff5d9, 0xb3a98e, 0.78), new THREE.AmbientLight(0xfff9eb, 0.34));
+    const fill = new THREE.DirectionalLight(0xdde5ff, 0.38); scene.add(fill);
+    const sun = new THREE.DirectionalLight(0xfff1c8, 1.55); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; scene.add(sun, sun.target);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.16 }));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
     const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
     const M = {};
     function makeMaterials() {
       const L = (c, extra = {}) => new THREE.MeshLambertMaterial(Object.assign({ color: c, clippingPlanes: [clipPlane], side: THREE.DoubleSide }, extra));
+      const LU = (c, extra = {}) => new THREE.MeshLambertMaterial(Object.assign({ color: c, side: THREE.DoubleSide }, extra));
       M.slab = L(col("--model-slab", "#d3cab4"));
       M.floor = L(col("--model-floor", "#ddd4bf"));
       M.wall = L(col("--model-wall", "#efe9da"));
@@ -116,42 +117,60 @@
       M.roof = L(col("--model-roof", "#c4bba6"));
       M.ceiling = L(col("--model-wall", "#efe9da"));
       M.door = L(col("--model-door", "#d8d4c9"));
-      M.glass = L(new THREE.Color("#9fd4f8").convertSRGBToLinear(), { transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      M.glass = L(new THREE.Color("#9fd4f8").convertSRGBToLinear(), { transparent: true, opacity: 0.36, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       M.mep = L(col("--model-mep", "#93a3ae"));
       M.struct = L(col("--model-struct", "#b3ab9b"));
       M.volume = L(new THREE.Color("#5eb8e0").convertSRGBToLinear(), {
-        transparent: true, opacity: 0.34, depthWrite: false,
+        transparent: true, opacity: 0.3, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         emissive: new THREE.Color("#2a6f8c").convertSRGBToLinear(), emissiveIntensity: 0.12,
       });
-      M.edge = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.7, clippingPlanes: [clipPlane] });
-      M.xray = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.32, depthWrite: false });
-      M.xrayFaint = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.12, depthWrite: false });
-      M.xrayFill = new THREE.MeshBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide });
-      M.ghost = L(col("--model-wall", "#efe9da"), { transparent: true, opacity: 0.22, depthWrite: false });
-      // Shell + fails: non-shell clutter (MEP / furniture / lights…) pressed down so failures read.
-      M.contextDim = L(col("--model-wall", "#b8b0a2"), { transparent: true, opacity: 0.14, depthWrite: false });
-      M.contextDimEdge = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.1, depthWrite: false });
+      M.edge = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.65, clippingPlanes: [clipPlane] });
+      M.xray = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.28, depthWrite: false, clippingPlanes: [clipPlane] });
+      M.xrayFaint = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.09, depthWrite: false, clippingPlanes: [clipPlane] });
+      M.xrayFill = new THREE.MeshBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.055, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: [clipPlane] });
+      M.ghost = L(col("--model-wall", "#efe9da"), { transparent: true, opacity: 0.18, depthWrite: false });
+      // Spotlight near-context materials: walls/slabs become frosted architectural glass while nearby stairs stay legible.
+      M.focusWall = L(col("--model-wall", "#efe9da"), { transparent: true, opacity: 0.12, depthWrite: false });
+      M.focusWallEdge = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.22, depthWrite: false, clippingPlanes: [clipPlane] });
+      M.focusLocal = L(col("--model-slab", "#d3cab4"), { transparent: true, opacity: 0.62, depthWrite: true });
+      M.focusLocalEdge = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.52, clippingPlanes: [clipPlane] });
+      // Cause / related element highlight (e.g. encroaching column or bounding wall): unmistakable steel-blue, never clipped.
+      const causeCol = col("--cause", "#1d6fa5");
+      M.cause = LU(causeCol, { transparent: true, opacity: 0.76, emissive: causeCol, emissiveIntensity: 0.26, depthWrite: true });
+      M.causeEdge = new THREE.LineBasicMaterial({ color: causeCol, transparent: true, opacity: 0.96 });
+      // Shell + fails: non-shell clutter pressed down so failures read.
+      M.contextDim = L(col("--model-wall", "#b8b0a2"), { transparent: true, opacity: 0.12, depthWrite: false });
+      M.contextDimEdge = new THREE.LineBasicMaterial({ color: col("--model-edge", "#5f5a50"), transparent: true, opacity: 0.09, depthWrite: false });
       M.scale = new THREE.LineBasicMaterial({ color: col("--ink", "#1b1b1a"), depthTest: false, transparent: true });
       M.ring = new THREE.MeshBasicMaterial({ color: col("--ring", "#2563c9"), transparent: true, opacity: 0.95, depthTest: false });
       M.dim = new THREE.LineBasicMaterial({ color: col("--ink", "#1b1b1a"), depthTest: false, transparent: true });
-      M.req = new THREE.LineDashedMaterial({ color: col("--ink", "#1b1b1a"), dashSize: 0.25, gapSize: 0.18, depthTest: false, transparent: true });
+      M.req = new THREE.LineDashedMaterial({ color: col("--ink", "#1b1b1a"), dashSize: 0.18, gapSize: 0.12, depthTest: false, transparent: true });
       STATUSES.forEach(st => {
-        M["st-" + st] = L(col(`--${st}`, "#c23b22"), { emissive: col(`--${st}`, "#c23b22"), emissiveIntensity: 0.42 });
-        M["fill-" + st] = L(col(`--${st}`, "#c23b22"), { transparent: true, opacity: 0.7, emissive: col(`--${st}`, "#c23b22"), emissiveIntensity: 0.28 });
-        M["vol-" + st] = new THREE.MeshBasicMaterial({ color: col(`--${st}`, "#c23b22"), transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
-        M["vedge-" + st] = new THREE.LineBasicMaterial({ color: col(`--${st}`, "#c23b22") });
-        M["halo-" + st] = new THREE.MeshBasicMaterial({ color: col(`--${st}`, "#c23b22"), transparent: true, opacity: 0.28, depthWrite: false });
+        const sc = col(`--${st}`, "#c23b22");
+        // Subject meshes (unclipped when focused; standard when stacked)
+        M["st-" + st] = LU(sc, { emissive: sc, emissiveIntensity: 0.44 });
+        M["st-dim-" + st] = L(sc, { transparent: true, opacity: st === "pass" ? 0.22 : 0.48, emissive: sc, emissiveIntensity: st === "pass" ? 0.08 : 0.22, depthWrite: st !== "pass" });
+        M["fill-" + st] = LU(sc, { transparent: true, opacity: 0.72, emissive: sc, emissiveIntensity: 0.28 });
+        M["vol-" + st] = new THREE.MeshBasicMaterial({ color: sc, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide });
+        M["vol-dim-" + st] = new THREE.MeshBasicMaterial({ color: sc, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide });
+        M["vedge-" + st] = new THREE.LineBasicMaterial({ color: sc, depthTest: false, transparent: true, opacity: 0.98 });
+        M["vedge-dim-" + st] = new THREE.LineBasicMaterial({ color: sc, transparent: true, opacity: 0.45 });
+        M["halo-" + st] = new THREE.MeshBasicMaterial({ color: sc, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
+        M["xray-sel-" + st] = new THREE.MeshBasicMaterial({ color: sc, transparent: true, opacity: 0.22, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+        M["edge-sel-" + st] = new THREE.LineBasicMaterial({ color: sc, depthTest: false, transparent: true, opacity: 0.92 });
       });
       levels.forEach(Lv => { Lv.mats = {}; });
     }
 
     const root = new THREE.Group(); scene.add(root);
     const ringGroup = new THREE.Group(); scene.add(ringGroup);
+    const focusFxGroup = new THREE.Group(); scene.add(focusFxGroup);
     const scaleBar = new THREE.Group(); scene.add(scaleBar);
     let levels = [];                 // {id, name, index, elev, group, overlay, box, targetY, quiet, lowPlane, mats}
     let elements = new Map();        // element key -> meshes
     let elementInfo = new Map();     // element key -> {name, category, role, level}
+    let stairProxyChildren = new Map(); // parent stair proxy key -> [child run/landing keys]
     let pickables = [];
     let facades = [];
     let source = null;               // "mesh" | "sample"
@@ -160,6 +179,7 @@
     let hiddenModels = new Set();
     function passesFacet(mesh) {
       if (!mesh) return true;
+      if (mesh.userData && mesh.userData.isStairProxy) return false;
       if (hiddenRoles.has(mesh.userData.role || "furn")) return false;
       const id = mesh.userData.linkId ? String(mesh.userData.linkId) : "host";
       if (hiddenModels.has(id)) return false;
@@ -173,7 +193,7 @@
     }
     function clearFacet() { hiddenRoles.clear(); hiddenModels.clear(); paint(); }
     let explodeGap = 14;
-    let explodeScale = 1; // user-adjustable multiplier on explodeGap (Spread slider)
+    let explodeScale = 1;
     const hiddenLinks = new Set();
     let showSpaces = true;
     const linkStyles = new Map();
@@ -190,25 +210,69 @@
       const overlay = new THREE.Group(); overlay.userData.overlay = true; g.add(overlay); root.add(g);
       return { id, name, index, elev, group: g, overlay, box: new THREE.Box3(), targetY: 0, quiet: false, lowPlane: new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6), mats: {} };
     }
+    function clearGroup(g) {
+      while (g.children.length) {
+        const c = g.children[0];
+        g.remove(c);
+        if (c.geometry) c.geometry.dispose();
+      }
+    }
     function disposeModel() {
       root.traverse(o => { if (o.geometry) o.geometry.dispose(); });
       while (root.children.length) root.remove(root.children[0]);
-      levels = []; elements = new Map(); elementInfo = new Map(); pickables = []; facades = [];
+      clearGroup(ringGroup);
+      clearGroup(focusFxGroup);
+      levels = []; elements = new Map(); elementInfo = new Map(); stairProxyChildren = new Map(); pickables = []; facades = [];
     }
     function finishModel() {
       bounds = new THREE.Box3();
       levels.forEach(L => { if (!L.box.isEmpty()) bounds.union(L.box); });
       if (bounds.isEmpty()) bounds = new THREE.Box3(new THREE.Vector3(0, 0, -10), new THREE.Vector3(10, 3, 0));
       const elevs = levels.map(l => l.elev).sort((a, b) => a - b), gaps = [];
-      for (let i = 1; i < elevs.length; i++) gaps.push(elevs[i] - elevs[i - 1]);
+      for (let i = 1; i < elevs.length; i++) if (elevs[i] - elevs[i - 1] > 1.0) gaps.push(elevs[i] - elevs[i - 1]);
       const storey = gaps.length ? gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)] : 4.2;
       explodeGap = Math.max(6, storey * 2.2);
-      // sun and ground sized to the model
       const c = bounds.getCenter(new THREE.Vector3()), r = Math.max(20, bounds.getSize(new THREE.Vector3()).length());
       sun.position.copy(c).add(new THREE.Vector3(0.55, 0.85, 0.45).multiplyScalar(r * 1.6)); sun.target.position.copy(c);
       Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: r * 4 }); sun.shadow.camera.updateProjectionMatrix();
       fill.position.copy(c).add(new THREE.Vector3(-0.6, 0.5, -0.7).multiplyScalar(r));
       ground.scale.set(r * 8, r * 8, 1); ground.position.set(c.x, bounds.min.y - 0.02, c.z);
+    }
+
+    // Detect 8-vertex / 36-index simplified Stairs bounding-box proxies that enclose real Runs/Landings.
+    function suppressRedundantStairProxies() {
+      stairProxyChildren = new Map();
+      const stairParts = [];
+      elements.forEach((ms, key) => {
+        const info = elementInfo.get(key);
+        if (!info) return;
+        const cat = String(info.category || "").toLowerCase();
+        if (/^(runs?|landings?|trisers?|treads?|risers?|stringers?)$/.test(cat) || /梯段|楼梯平台/.test(cat)) {
+          const b = new THREE.Box3();
+          ms.forEach(m => { if (m.geometry && m.geometry.boundingBox) b.union(m.geometry.boundingBox); });
+          if (!b.isEmpty()) stairParts.push({ key, box: b });
+        }
+      });
+      if (!stairParts.length) return;
+      elements.forEach((ms, key) => {
+        const info = elementInfo.get(key);
+        if (!info) return;
+        const cat = String(info.category || "").toLowerCase();
+        if (!/^stairs?$|^楼梯$/.test(cat)) return;
+        const proxyMesh = ms.find(m => m.geometry && m.geometry.attributes.position && m.geometry.attributes.position.count === 8 && m.geometry.index && m.geometry.index.count === 36);
+        if (!proxyMesh) return;
+        const pb = proxyMesh.geometry.boundingBox ? proxyMesh.geometry.boundingBox.clone().expandByScalar(0.15) : null;
+        if (!pb) return;
+        const kids = stairParts.filter(sp => pb.intersectsBox(sp.box)).map(sp => sp.key);
+        if (!kids.length) return;
+        stairProxyChildren.set(key, kids);
+        ms.forEach(m => {
+          m.userData.isStairProxy = true;
+          m.visible = false;
+          const idx = pickables.indexOf(m);
+          if (idx >= 0) pickables.splice(idx, 1);
+        });
+      });
     }
 
     // ---------- Source 1: Revit mesh payload (panel-mesh-v1) ----------
@@ -236,7 +300,6 @@
         const role = containerLink ? "link" : roleOf(el.category, el.isGlazed, hint);
         const L = (el.levelId != null && byId.get(String(el.levelId))) || levelForY(minY);
         const displayColor = el.displayColor || (role === "mep" ? el.cutColor : null) || null;
-        // Rooms/Spaces carry isGlazed for legacy translucency — do not paint them as window glass.
         const glazed = role === "glass" || (role === "curtain" && !!el.isGlazed);
         const mesh = new THREE.Mesh(geo, role === "volume" ? M.volume : matFor(role, L, displayColor, glazed));
         mesh.castShadow = !glazed && role !== "volume";
@@ -245,13 +308,14 @@
         mesh.userData.glazed = glazed;
         mesh.userData.linkId = linkId || (containerLink ? String(el.elementId) : null);
         L.group.add(mesh);
-        if (edgesOk && (role === "wall" || role === "slab" || role === "roof" || role === "struct" || role === "stair" || role === "door")) addEdges(mesh, L.group);
+        if (edgesOk && (role === "wall" || role === "slab" || role === "roof" || role === "struct" || role === "stair" || role === "door" || role === "railing")) addEdges(mesh, L.group);
         const key = el.meshKey || String(el.elementId);
         reg(key, mesh, { kind: role === "door" ? "door" : role, level: L.id, label: el.name || el.category || key });
         elementInfo.set(key, { name: el.name, category: el.category, role, level: L.id, displayColor, linkId: mesh.userData.linkId, elementId: el.elementId, family: el.family || "", typeName: el.typeName || "", modelName: el.modelName || "" });
         if (role !== "volume" && role !== "ceiling") L.box.union(geo.boundingBox);
         added.push(key);
       });
+      suppressRedundantStairProxies();
       return added;
     }
     function loadMesh(payload) {
@@ -328,8 +392,8 @@
     }
 
     // ---------- Presentation state ----------
-    let spec = null, subj = new Map(), relatedKeys = new Set(), subjOfEl = new Map(), elOfSubj = new Map();
-    const pres = { show: "everything", levels: "stacked", cutLevel: null, walls: "cutaway", view: "3d", overlays: [] };
+    let spec = null, subj = new Map(), relatedKeys = new Set(), relatedOfSubj = new Map(), subjOfEl = new Map(), elOfSubj = new Map();
+    const pres = { show: "everything", levels: "stacked", cutLevel: null, walls: "cutaway", view: "3d", overlays: [], focus: true };
     let selected = null, insetTop = 0, insetBottom = 0;
     const listeners = { select: [], frame: [], pick: [] };
     const measures = [];
@@ -340,7 +404,7 @@
       persp.updateProjectionMatrix();
     }
     const fitScale = () => { const h = H(), fullH = h + Math.abs(insetTop - insetBottom); return fullH / Math.max(120, h - insetTop - insetBottom); };
-    // Linked meshes use MeshKey "linkInstanceId:elementId"; specs usually send bare Revit ids.
+
     function resolveElementKey(raw) {
       if (raw == null || raw === "") return null;
       const id = String(raw);
@@ -360,8 +424,30 @@
       if (mapped && elements.has(mapped)) return mapped;
       return resolveElementKey(s) || s;
     };
-    const meshesOf = id => elements.get(keyOf(id)) || [];
-    // Specs may send a Revit level id or the level name (e.g. "SFL 8.75_2/F").
+    // Returns all real displayable meshes for a subject or element id (expands stair proxies to real child runs/landings, includes overlay zones).
+    function meshesOf(id) {
+      const s = String(id);
+      const out = [];
+      const seen = new Set();
+      const pushList = list => (list || []).forEach(m => {
+        if (!m || seen.has(m)) return;
+        if (m.userData && m.userData.isStairProxy) {
+          const kids = stairProxyChildren.get(m.userData.id) || [];
+          kids.forEach(k => pushList(elements.get(k)));
+          return;
+        }
+        seen.add(m);
+        out.push(m);
+      });
+      if (elements.has(s)) pushList(elements.get(s));
+      const mapped = elOfSubj.get(s);
+      if (mapped && mapped !== s && elements.has(mapped)) pushList(elements.get(mapped));
+      if (!out.length) {
+        const rk = resolveElementKey(s);
+        if (rk) pushList(elements.get(rk));
+      }
+      return out;
+    }
     const levelById = id => {
       if (id == null || id === "") return null;
       const key = String(id);
@@ -385,7 +471,7 @@
     const levelIndex = id => { const L = levelById(id); return L ? L.index : -1; };
     const offsetOf = L => (L.targetY !== undefined ? L.targetY : L.group.position.y);
 
-    function matFromDisplayColor(hex, role) {
+    function matFromDisplayColor(hex) {
       if (!hex || typeof hex !== "string") return null;
       const key = "dc:" + hex.toLowerCase();
       if (M[key]) return M[key];
@@ -401,7 +487,7 @@
         if (!L.mats.glass) { const m = M.glass.clone(); m.clippingPlanes = [clipPlane, L.lowPlane]; L.mats.glass = m; }
         return L.mats.glass;
       }
-      const tinted = matFromDisplayColor(displayColor, role);
+      const tinted = matFromDisplayColor(displayColor);
       if (tinted) {
         if (source !== "mesh" || !LOW_ROLES.has(role) || !L) return tinted;
         const k = "dc:" + String(displayColor).toLowerCase() + ":L" + L.id;
@@ -413,35 +499,80 @@
       return L.mats[role];
     }
 
+    // Build 3D derived zones + 3D dimension lines (supports vertical Z and horizontal X/Y axes, plus per-subject measure labels).
     function buildOverlays() {
       levels.forEach(L => { [...L.overlay.children].forEach(c => { if (c.isMesh && c.userData.id) unreg(c); L.overlay.remove(c); if (c.geometry) c.geometry.dispose(); }); });
       measures.length = 0;
       if (!spec) return;
       const mcfg = (spec.presentation && spec.presentation.measure) || {};
+      const seg = (a, b, mat) => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), mat || M.dim); l.renderOrder = 8; return l; };
       subj.forEach(s => {
         const L = levelById(levelOf(s.id)); if (!L) return;
         const y0 = L.elev;
+        const valKey = mcfg.value || "measured", reqKey = mcfg.required || "required";
+        const val = s.values && typeof s.values[valKey] === "number" ? s.values[valKey] : (s.values && typeof s.values.clear === "number" ? s.values.clear : null);
+        const req = s.values && typeof s.values[reqKey] === "number" ? s.values[reqKey] : null;
+        const unit = (s.measure && s.measure.unit) || mcfg.unit || "mm";
+        const mText = (s.measure && s.measure.text) || (val != null ? fmtM(val, unit) : "");
+        const mSub = (s.measure && s.measure.sub) || (req != null ? `needs ${fmtM(req, unit)}` : "");
+
         if (s.geometry) {
-          const gm = s.geometry, w = gm.x1 - gm.x0, d = gm.y1 - gm.y0, h = gm.z1 - gm.z0;
-          const vol = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M["vol-" + s.status]); vol.position.set(gm.x0 + w / 2, y0 + gm.z0 + h / 2, -(gm.y0 + d / 2)); vol.renderOrder = 4;
-          const ve = new THREE.LineSegments(new THREE.EdgesGeometry(vol.geometry), M["vedge-" + s.status]); ve.position.copy(vol.position);
-          const foot = new THREE.Mesh(new THREE.PlaneGeometry(w, d), M["halo-" + s.status]); foot.rotation.x = -Math.PI / 2; foot.position.set(gm.x0 + w / 2, y0 + 0.06, -(gm.y0 + d / 2));
-          L.overlay.add(vol, ve, foot); reg(s.id, vol, { kind: "zone", level: L.id, label: s.label });
-          if (pres.overlays.includes("measure") && s.values) {
-            const val = s.values[mcfg.value || "clear"], req = s.values[mcfg.required || "required"];
-            const cz = -(gm.y0 + d / 2), px = gm.x1 + 0.6;
-            const seg = (a, b) => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), M.dim); l.renderOrder = 6; return l; };
-            L.overlay.add(seg(new THREE.Vector3(px, y0 + 0.05, cz), new THREE.Vector3(px, y0 + gm.z1, cz)), seg(new THREE.Vector3(px - 0.3, y0 + 0.05, cz), new THREE.Vector3(px + 0.3, y0 + 0.05, cz)), seg(new THREE.Vector3(px - 0.3, y0 + gm.z1, cz), new THREE.Vector3(px + 0.3, y0 + gm.z1, cz)));
-            if (typeof req === "number") { const ry = y0 + req; const loop = [[gm.x0, gm.y0], [gm.x1, gm.y0], [gm.x1, gm.y1], [gm.x0, gm.y1], [gm.x0, gm.y0]].map(([x, y]) => new THREE.Vector3(x, ry, -y)); const rl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(loop), M.req); rl.computeLineDistances(); rl.renderOrder = 6; L.overlay.add(rl); }
-            measures.push({ id: s.id, group: L.group, mid: new THREE.Vector3(px + 0.5, y0 + gm.z1 * 0.55, cz), text: fmtM(val, mcfg.unit), sub: typeof req === "number" ? `needs ${fmtM(req, mcfg.unit)}` : "" });
+          const gm = s.geometry;
+          const w = Math.max(0.06, gm.x1 - gm.x0), d = Math.max(0.06, gm.y1 - gm.y0), h = Math.max(0.06, gm.z1 - gm.z0);
+          const cx = gm.x0 + (gm.x1 - gm.x0) / 2, cy = y0 + gm.z0 + (gm.z1 - gm.z0) / 2, cz = -(gm.y0 + (gm.y1 - gm.y0) / 2);
+          const vol = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M["vol-" + s.status]);
+          vol.position.set(cx, cy, cz); vol.renderOrder = 6;
+          vol.userData.zoneStatus = s.status; vol.userData.zoneSubj = s.id;
+          const ve = new THREE.LineSegments(new THREE.EdgesGeometry(vol.geometry), M["vedge-" + s.status]);
+          ve.position.copy(vol.position); ve.renderOrder = 7;
+          ve.userData.zoneEdgeStatus = s.status; ve.userData.zoneSubj = s.id;
+          const foot = new THREE.Mesh(new THREE.PlaneGeometry(w, d), M["halo-" + s.status]);
+          foot.rotation.x = -Math.PI / 2; foot.position.set(cx, y0 + gm.z0 + 0.03, cz); foot.renderOrder = 5;
+          foot.userData.zoneSubj = s.id;
+          L.overlay.add(vol, ve, foot);
+          reg(s.id, vol, { kind: "zone", level: L.id, label: s.label });
+
+          const wantDim = pres.overlays.includes("measure") || !!(s.measure && s.measure.text);
+          if (wantDim && mText) {
+            const axis = String(gm.dimAxis || (s.measure && s.measure.axis) || "z").toLowerCase();
+            const tick = 0.14;
+            if (axis === "x") {
+              const py = y0 + gm.z1 + 0.25, pz = -(gm.y0 + d / 2);
+              L.overlay.add(
+                seg(new THREE.Vector3(gm.x0, py, pz), new THREE.Vector3(gm.x1, py, pz)),
+                seg(new THREE.Vector3(gm.x0, py - tick, pz), new THREE.Vector3(gm.x0, py + tick, pz)),
+                seg(new THREE.Vector3(gm.x1, py - tick, pz), new THREE.Vector3(gm.x1, py + tick, pz))
+              );
+              measures.push({ id: s.id, group: L.group, mid: new THREE.Vector3(cx, py + 0.12, pz), text: mText, sub: mSub });
+            } else if (axis === "y") {
+              const py = y0 + gm.z1 + 0.25, px = gm.x0 + w / 2;
+              L.overlay.add(
+                seg(new THREE.Vector3(px, py, -gm.y0), new THREE.Vector3(px, py, -gm.y1)),
+                seg(new THREE.Vector3(px, py - tick, -gm.y0), new THREE.Vector3(px, py + tick, -gm.y0)),
+                seg(new THREE.Vector3(px, py - tick, -gm.y1), new THREE.Vector3(px, py + tick, -gm.y1))
+              );
+              measures.push({ id: s.id, group: L.group, mid: new THREE.Vector3(px, py + 0.12, cz), text: mText, sub: mSub });
+            } else {
+              const px = gm.x1 + 0.45;
+              L.overlay.add(
+                seg(new THREE.Vector3(px, y0 + gm.z0, cz), new THREE.Vector3(px, y0 + gm.z1, cz)),
+                seg(new THREE.Vector3(px - tick, y0 + gm.z0, cz), new THREE.Vector3(px + tick, y0 + gm.z0, cz)),
+                seg(new THREE.Vector3(px - tick, y0 + gm.z1, cz), new THREE.Vector3(px + tick, y0 + gm.z1, cz))
+              );
+              if (typeof req === "number" && unit === "m") {
+                const ry = y0 + req;
+                const loop = [[gm.x0, gm.y0], [gm.x1, gm.y0], [gm.x1, gm.y1], [gm.x0, gm.y1], [gm.x0, gm.y0]].map(([x, y]) => new THREE.Vector3(x, ry, -y));
+                const rl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(loop), M.req); rl.computeLineDistances(); rl.renderOrder = 7; L.overlay.add(rl);
+              }
+              measures.push({ id: s.id, group: L.group, mid: new THREE.Vector3(px + 0.35, cy, cz), text: mText, sub: mSub });
+            }
           }
         } else {
           const ms = meshesOf(s.id); if (!ms.length) return;
           const b = new THREE.Box3(); ms.forEach(m => { m.updateWorldMatrix(true, false); b.expandByObject(m); });
           const c = b.getCenter(new THREE.Vector3()); L.group.worldToLocal(c);
-          if (pres.overlays.includes("measure") && s.values && typeof s.values[mcfg.value] === "number") {
-            const req = s.values[mcfg.required];
-            measures.push({ id: s.id, group: L.group, mid: new THREE.Vector3(c.x, y0 + 1.2, c.z), text: fmtM(s.values[mcfg.value], mcfg.unit), sub: typeof req === "number" ? `needs ${fmtM(req, mcfg.unit)}` : "" });
+          if ((pres.overlays.includes("measure") || (s.measure && s.measure.text)) && mText) {
+            measures.push({ id: s.id, group: L.group, mid: new THREE.Vector3(c.x, b.max.y + 0.35 - offsetOf(L), c.z), text: mText, sub: mSub });
           }
           if (ms[0].userData.kind === "door") { const hl = new THREE.Mesh(new THREE.CircleGeometry(0.85, 40), M["halo-" + s.status]); hl.rotation.x = -Math.PI / 2; hl.position.set(c.x, y0 + 0.07, c.z); hl.renderOrder = 3; L.overlay.add(hl); }
         }
@@ -475,38 +606,144 @@
       }
       return styled;
     }
-    // Failures / Shell+fails / Full model — three distinct presentation jobs.
+
+    // Spotlight see-through X-ray + crisp wireframe around the active selected subject so it is unmistakable.
+    function rebuildFocusFx() {
+      clearGroup(focusFxGroup);
+      if (!selected) return;
+      const sb = subj.get(selected);
+      if (!sb) return;
+      const stt = sb.status || "fail";
+      const ms = meshesOf(selected).filter(m => m && !m.userData.isStairProxy && m.userData.kind !== "zone");
+      ms.forEach(m => {
+        m.updateWorldMatrix(true, false);
+        // Subtle see-through X-ray ghost so the issue can always be located even if user orbits behind a wall.
+        const ghost = new THREE.Mesh(m.geometry, M["xray-sel-" + stt]);
+        ghost.applyMatrix4(m.matrixWorld);
+        ghost.renderOrder = 9;
+        focusFxGroup.add(ghost);
+        const outline = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 25), M["edge-sel-" + stt]);
+        outline.applyMatrix4(m.matrixWorld);
+        outline.renderOrder = 10;
+        focusFxGroup.add(outline);
+      });
+    }
+
+    // World-space bounding box of a subject (preferring its derived zone if present, plus real mesh).
+    function subjectBox(id, includeRelated) {
+      const b = new THREE.Box3();
+      const sb = subj.get(id);
+      if (sb && sb.geometry) {
+        const zones = (elements.get(String(id)) || []).filter(m => m && m.userData && m.userData.kind === "zone");
+        zones.forEach(m => { m.updateWorldMatrix(true, false); b.expandByObject(m); });
+      }
+      meshesOf(id).forEach(m => { m.updateWorldMatrix(true, false); b.expandByObject(m); });
+      if (includeRelated && sb) {
+        const rset = relatedOfSubj.get(id);
+        if (rset) {
+          rset.forEach(rk => {
+            const rb = new THREE.Box3();
+            meshesOf(rk).forEach(m => { m.updateWorldMatrix(true, false); rb.expandByObject(m); });
+            // Include nearby causing elements (columns, stair walls, runs) without letting a 40m whole-floor slab zoom out the shot.
+            if (!rb.isEmpty() && rb.getSize(new THREE.Vector3()).length() <= 14) b.union(rb);
+          });
+        }
+      }
+      return b;
+    }
+
     const SHELL_ROLES = new Set(["wall", "curtain", "glass", "door", "slab", "roof", "ceiling", "stair", "railing", "struct", "opening", "site"]);
     const CLUTTER_ROLES = new Set(["mep", "plumbing", "light", "furn", "equip", "generic", "vertical", "other", "link"]);
+
     function paint() {
       const cutIdx = pres.levels === "cut" && pres.cutLevel ? levelIndex(pres.cutLevel) : -1;
       const cutL = cutIdx >= 0 ? levels[cutIdx] : null;
       const xray = pres.show === "failures-only";
       const context = pres.show === "in-context" && subj.size > 0;
       const everything = pres.show === "everything" || (!xray && !context);
-      clipPlane.constant = cutL ? cutL.elev + offsetOf(cutL) + CUT_H : 1e6;
+      const spotlight = !!(pres.focus && selected && subj.has(selected) && pres.show !== "everything");
+      const selSubj = spotlight ? subj.get(selected) : null;
+      const selRel = spotlight ? (relatedOfSubj.get(selected) || new Set()) : new Set();
+
+      // Adaptive cut-plane: never slice through the focused subject!
+      const selBox = selected && subj.has(selected) ? subjectBox(selected, false) : null;
+      const selCenter = selBox && !selBox.isEmpty() ? selBox.getCenter(new THREE.Vector3()) : null;
+      const selTopY = selBox && !selBox.isEmpty() ? selBox.max.y : null;
+
+      if (cutL) {
+        const baseCut = cutL.elev + offsetOf(cutL) + CUT_H;
+        clipPlane.constant = selTopY != null ? Math.max(baseCut, selTopY + 1.15) : baseCut;
+      } else if (spotlight && selTopY != null && pres.levels !== "exploded") {
+        // Spotlight cutaway: peel away upper slabs/roofs above the focused issue so interior stairs/rooms open cleanly!
+        clipPlane.constant = selTopY + 1.35;
+      } else {
+        clipPlane.constant = 1e6;
+      }
+
       const subjLevels = new Set([...subj.keys()].map(levelOf));
+      // Build child-of-subject lookup for suppressed stair proxies so parent Stair subjects still color their real runs/landings.
+      const proxySubjOfChild = new Map();
+      subjOfEl.forEach((sid, elKey) => {
+        const kids = stairProxyChildren.get(elKey);
+        if (kids) kids.forEach(k => { if (!subjOfEl.has(k)) proxySubjOfChild.set(k, sid); });
+      });
+
+      const isNearSelected = mesh => {
+        if (!selCenter || !mesh.geometry || !mesh.geometry.boundingBox) return false;
+        const c = mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
+        if (mesh.userData.levelRef) c.y += offsetOf(mesh.userData.levelRef);
+        return Math.hypot(c.x - selCenter.x, c.z - selCenter.z) <= 8.5 && Math.abs(c.y - selCenter.y) <= 5.5;
+      };
+
       levels.forEach(L => {
-        const i = L.index, below = cutL && i < cutIdx, quiet = !subjLevels.has(L.id) && (xray || pres.levels === "exploded") && subj.size > 0;
+        const i = L.index;
+        // SFL/FFL storey pairing: never hide a level within ±0.45m of the cut level (e.g. FFL 0.30 when cutting SFL 0.25).
+        const aboveCut = cutL && L.elev > cutL.elev + ELEV_PAIR_TOL;
+        const below = cutL && L.elev < cutL.elev - ELEV_PAIR_TOL;
+        const quiet = !subjLevels.has(L.id) && (xray || pres.levels === "exploded") && subj.size > 0;
         L.quiet = quiet;
-        L.group.visible = !(cutL && i > cutIdx);
+        L.group.visible = !aboveCut;
         L.lowPlane.constant = 1e6;
+
+        // Style overlay zone visibility/emphasis
+        L.overlay.children.forEach(c => {
+          if (!c.userData || !c.userData.zoneSubj) return;
+          const isSel = c.userData.zoneSubj === selected;
+          if (c.userData.zoneStatus) c.material = (spotlight && !isSel) ? M["vol-dim-" + c.userData.zoneStatus] : M["vol-" + c.userData.zoneStatus];
+          if (c.userData.zoneEdgeStatus) c.material = (spotlight && !isSel) ? M["vedge-dim-" + c.userData.zoneEdgeStatus] : M["vedge-" + c.userData.zoneEdgeStatus];
+          c.visible = true;
+        });
+
         L.group.traverse(o => {
           if (o.parent && o.parent.userData.overlay) return;
+          if (o.userData.isStairProxy) { o.visible = false; return; }
           if (o.userData.low) { o.scale.y = 1; o.position.y = o.userData.low.y0 + o.userData.low.h / 2; }
           if (o.userData.head) { o.visible = !xray; return; }
+
           if (o.isLineSegments) {
-            if (o.userData.of && !passesFacet(o.userData.of)) { o.visible = false; return; }
-            if (o.userData.of) { o.scale.copy(o.userData.of.scale); o.position.copy(o.userData.of.position); }
-            const of = o.userData.of, ofKey = of && of.userData.id, ofRole = of && of.userData.role;
-            const ofSubj = ofKey && (subj.has(ofKey) || subjOfEl.has(ofKey));
+            const of = o.userData.of;
+            if (of && !passesFacet(of)) { o.visible = false; return; }
+            if (of) { o.scale.copy(of.scale); o.position.copy(of.position); }
+            const ofKey = of && of.userData.id, ofRole = of && of.userData.role;
+            const ofSid = ofKey && (subj.has(ofKey) ? ofKey : (subjOfEl.get(ofKey) || proxySubjOfChild.get(ofKey)));
+            if (spotlight) {
+              if (ofSid === selected) { o.visible = true; o.material = M["edge-sel-" + (selSubj.status || "fail")]; return; }
+              if (ofKey && selRel.has(ofKey)) { o.visible = true; o.material = M.causeEdge; return; }
+              if (ofSid) { o.visible = true; o.material = M.xray; return; }
+              if (CLUTTER_ROLES.has(ofRole) || ofRole === "volume" || ofRole === "ceiling") { o.visible = false; return; }
+              if ((ofRole === "stair" || ofRole === "railing") && isNearSelected(of)) { o.visible = true; o.material = M.focusLocalEdge; return; }
+              if (isNearSelected(of)) { o.visible = true; o.material = M.focusWallEdge; return; }
+              o.visible = true; o.material = M.xrayFaint; return;
+            }
             if (xray) {
-              if (ofSubj || (ofKey && relatedKeys.has(ofKey))) { o.visible = true; o.material = M.edge; return; }
+              if (ofSid) { o.visible = true; o.material = M.edge; return; }
+              if (ofKey && relatedKeys.has(ofKey)) { o.visible = true; o.material = M.causeEdge; return; }
               if (CLUTTER_ROLES.has(ofRole) || ofRole === "volume" || ofRole === "glass" || ofRole === "ceiling") { o.visible = false; return; }
               o.visible = true; o.material = quiet ? M.xrayFaint : M.xray; return;
             }
             if (context) {
-              if (ofSubj) { o.visible = true; o.material = M.edge; return; }
+              if (ofSid) { o.visible = true; o.material = M.edge; return; }
+              if (ofKey && relatedKeys.has(ofKey)) { o.visible = true; o.material = M.causeEdge; return; }
               if (CLUTTER_ROLES.has(ofRole)) { o.visible = true; o.material = M.contextDimEdge; return; }
               o.visible = ofRole !== "ceiling" || !cutL;
               o.material = below || quiet ? M.xray : M.edge; return;
@@ -514,34 +751,70 @@
             o.visible = ofRole !== "ceiling" || everything;
             o.material = below ? M.xray : M.edge; return;
           }
+
           if (!o.isMesh) return;
           if (!passesFacet(o)) { o.visible = false; return; }
-          const key = o.userData.id, sid = key && (subj.has(key) ? key : subjOfEl.get(key)), s = sid && subj.get(sid), role = o.userData.role;
+          const key = o.userData.id;
+          const sid = key && (subj.has(key) ? key : (subjOfEl.get(key) || proxySubjOfChild.get(key)));
+          const s = sid && subj.get(sid);
+          const role = o.userData.role;
           const lid = o.userData.linkId;
           if (lid && hiddenLinks.has(String(lid))) { o.visible = false; return; }
           if (role === "link" && hiddenLinks.has(String(key))) { o.visible = false; return; }
           if (role === "volume" && (!showSpaces || hiddenRoles.has("volume"))) { o.visible = false; return; }
           if (!o.userData.low) o.scale.y = 1;
-          // Always colour subject meshes by status.
+
+          // Spotlight mode when a subject is selected: active issue vivid, causing elements steel-blue, local stairs readable, walls frosted glass, distant building faint x-ray.
+          if (spotlight) {
+            if (s && sid === selected) {
+              o.visible = true;
+              o.material = styleLinkMaterial(o, role === "volume" ? M["vol-" + s.status] : M["st-" + s.status]);
+              return;
+            }
+            if (key && selRel.has(key)) {
+              o.visible = true;
+              o.material = styleLinkMaterial(o, M.cause);
+              return;
+            }
+            if (s) {
+              o.visible = true;
+              o.material = styleLinkMaterial(o, role === "volume" ? M["vol-dim-" + s.status] : M["st-dim-" + s.status]);
+              return;
+            }
+            if (CLUTTER_ROLES.has(role) || role === "volume" || role === "ceiling") { o.visible = false; return; }
+            if ((role === "stair" || role === "railing") && isNearSelected(o)) {
+              o.visible = true;
+              o.material = styleLinkMaterial(o, M.focusLocal);
+              return;
+            }
+            if (isNearSelected(o)) {
+              o.visible = true;
+              o.material = styleLinkMaterial(o, M.focusWall);
+              return;
+            }
+            o.visible = SHELL_ROLES.has(role) || source === "mesh";
+            o.material = styleLinkMaterial(o, M.xrayFill);
+            return;
+          }
+
+          // Standard non-spotlight modes
           if (s) {
             o.visible = true;
             o.material = styleLinkMaterial(o, role === "volume" ? M["vol-" + s.status] : (o.userData.kind === "room" || o.userData.kind === "step") ? M["fill-" + s.status] : M["st-" + s.status]);
             if (o.userData.kind === "room" && source === "sample") o.scale.y = 3;
             return;
           }
-          // Failures: shell as thin x-ray; hide non-result clutter so red pops.
+          if (key && relatedKeys.has(key) && (xray || context)) {
+            o.visible = true;
+            o.material = styleLinkMaterial(o, M.cause);
+            return;
+          }
           if (xray) {
-            if (key && relatedKeys.has(key)) {
-              o.visible = true;
-              o.material = styleLinkMaterial(o, matFor(role, null, o.userData.displayColor, o.userData.glazed));
-              return;
-            }
             if (CLUTTER_ROLES.has(role) || role === "volume" || role === "glass" || role === "ceiling") { o.visible = false; return; }
             o.visible = SHELL_ROLES.has(role) || source === "mesh";
             o.material = styleLinkMaterial(o, M.xrayFill);
             return;
           }
-          // Shell + fails: architecture readable; MEP / furniture / lights dimmed.
           if (context) {
             if (role === "volume") { o.visible = true; o.material = styleLinkMaterial(o, M.volume); return; }
             if (CLUTTER_ROLES.has(role)) {
@@ -551,6 +824,11 @@
             }
             if (role === "ceiling") { o.visible = !cutL; o.material = styleLinkMaterial(o, M.ceiling); return; }
             o.visible = true;
+            // In overview Shell + fails, softly translucent exterior walls/slabs keep interior failures visible!
+            if (role === "wall" || role === "slab" || role === "roof") {
+              o.material = styleLinkMaterial(o, below || quiet ? M.ghost : M.focusWall);
+              return;
+            }
             o.material = styleLinkMaterial(o, below || quiet ? M.ghost : matFor(role, o.userData.levelRef || L, o.userData.displayColor, o.userData.glazed));
             return;
           }
@@ -561,19 +839,28 @@
           o.material = styleLinkMaterial(o, below || quiet ? M.ghost : matFor(role, o.userData.levelRef || L, o.userData.displayColor, o.userData.glazed));
         });
       });
+      rebuildFocusFx();
       scaleBar.children.forEach(c => c.material = M.scale);
       placeScaleBar();
-      ground.visible = !xray;
+      ground.visible = !xray && !spotlight;
     }
 
     function placeScaleBar() {
-      const cutIdx = pres.levels === "cut" && pres.cutLevel ? levelIndex(pres.cutLevel) : -1;
-      const L = levels.find(l => l.group.visible && (cutIdx < 0 || l.index === cutIdx)) || levels[0];
-      if (!L) { scaleBar.visible = false; return; }
+      const bb = buildingBox();
+      if (bb.isEmpty()) { scaleBar.visible = false; return; }
       scaleBar.visible = true;
-      scaleBar.position.set(L.box.min.x, L.elev + offsetOf(L) + 0.02, L.box.max.z + 2.2);
+      scaleBar.position.set(bb.min.x, bb.min.y + 0.02, bb.max.z + 2.2);
     }
-    function scaleAnchors() { if (!scaleBar.visible) return []; return [0, 5, 10].map(x => { const w = new THREE.Vector3(x, 0, 0); scaleBar.localToWorld(w); const s = toScreen(w); return s && { x: s.x, y: s.y, t: x === 10 ? "10 m" : String(x) }; }).filter(Boolean); }
+    function scaleAnchors() {
+      if (!scaleBar.visible) return [];
+      const pts = [0, 5, 10].map(x => { const w = new THREE.Vector3(x, 0, 0); scaleBar.localToWorld(w); const s = toScreen(w); return s && { x: s.x, y: s.y, t: x === 10 ? "10 m" : String(x) }; }).filter(Boolean);
+      // Hide crowded intermediate ticks when zoomed far out.
+      if (pts.length === 3 && Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) < 20) {
+        if (Math.hypot(pts[2].x - pts[0].x, pts[2].y - pts[0].y) < 28) return [];
+        return [pts[0], pts[2]];
+      }
+      return pts;
+    }
     function placeLevels(instant) {
       const gap = explodeGap * Math.max(0.05, explodeScale);
       levels.forEach(L => { L.targetY = pres.levels === "exploded" ? L.index * gap : 0; if (instant || reduced()) L.group.position.y = L.targetY; });
@@ -581,24 +868,35 @@
 
     function setSpec(s, instant = true) {
       spec = s; subj = new Map((s.subjects || []).map(x => [x.id, x]));
-      subjOfEl = new Map(); elOfSubj = new Map(); relatedKeys = new Set();
-      (s.subjects || []).forEach(x => {
-        // Subjects with derived geometry (clash box, clear-height zone) keep their own id as the
-        // mesh key. Mapping them onto a long host duct made pins sit on the duct centre.
-        if (!x.geometry) {
-          const candidates = [x.id, x.revit_id != null ? String(x.revit_id) : null].filter(Boolean);
-          let k = null;
-          for (const c of candidates) { k = resolveElementKey(c); if (k) break; }
-          if (k) { subjOfEl.set(k, x.id); elOfSubj.set(x.id, k); if (String(x.id) !== k) elOfSubj.set(String(x.revit_id || x.id), k); }
+      subjOfEl = new Map(); elOfSubj = new Map(); relatedKeys = new Set(); relatedOfSubj = new Map();
+      // Register higher-severity subjects last? No — ensure problem statuses win if two subjects share a mesh!
+      const sortedSubs = (s.subjects || []).slice().sort((a, b) => (PROBLEM_SET.has(a.status) ? 1 : 0) - (PROBLEM_SET.has(b.status) ? 1 : 0));
+      sortedSubs.forEach(x => {
+        // Always bind revit_id to mesh EVEN when derived geometry is also supplied (both highlight!).
+        const candidates = [x.revit_id != null ? String(x.revit_id) : null, x.id].filter(Boolean);
+        let k = null;
+        for (const c of candidates) { k = resolveElementKey(c); if (k) break; }
+        if (k) {
+          subjOfEl.set(k, x.id);
+          elOfSubj.set(x.id, k);
+          if (String(x.id) !== k) elOfSubj.set(String(x.revit_id || x.id), k);
         }
+        const rset = new Set();
         (x.related || []).forEach(r => {
           const rk = resolveElementKey(r) || (elements.has(String(r)) ? String(r) : null);
-          if (rk) relatedKeys.add(rk);
+          if (rk) {
+            relatedKeys.add(rk);
+            rset.add(rk);
+            // If related points to a suppressed stair proxy, expand to its child runs/landings too (except the subject itself).
+            const kids = stairProxyChildren.get(rk);
+            if (kids) kids.forEach(ck => { if (ck !== k) { relatedKeys.add(ck); rset.add(ck); } });
+          }
         });
+        relatedOfSubj.set(x.id, rset);
       });
       const p = s.presentation || {};
       pres.show = p.show || "in-context";
-      // Always open stacked — exploded is a user choice (Spread slider), not the default first view.
+      pres.focus = p.focus !== false;
       let lvlMode = p.levels || (s.view && s.view.level ? "cut" : "stacked");
       if (lvlMode === "exploded") lvlMode = "stacked";
       pres.levels = lvlMode;
@@ -611,8 +909,9 @@
       placeLevels(true); root.updateMatrixWorld(true);
       buildOverlays(); paint(); home(instant);
     }
-    function clearSpec() { spec = null; subj = new Map(); subjOfEl = new Map(); elOfSubj = new Map(); relatedKeys = new Set(); buildOverlays(); pres.show = "everything"; pres.levels = "stacked"; paint(); home(true); }
-    function setShow(v) { pres.show = v; paint(); home(); }
+    function clearSpec() { spec = null; subj = new Map(); subjOfEl = new Map(); elOfSubj = new Map(); relatedKeys = new Set(); relatedOfSubj = new Map(); selected = null; clearGroup(focusFxGroup); clearGroup(ringGroup); buildOverlays(); pres.show = "everything"; pres.levels = "stacked"; paint(); home(true); }
+    function setShow(v) { pres.show = v; paint(); if (!selected) home(); }
+    function setFocus(on) { pres.focus = !!on; paint(); }
     function setLevels(mode, levelId, noHome) { pres.levels = mode; if (levelId !== undefined) pres.cutLevel = levelId; placeLevels(false); paint(); if (!noHome) home(); }
     function setExplodeScale(v, opts) {
       const n = Number(v);
@@ -627,13 +926,19 @@
     }
     function getExplodeScale() { return explodeScale; }
     function focusOn(id) {
-      const lvl = levelOf(id);
-      // Always cut to the subject's storey when focusing a list/callout item — staying in
-      // exploded/stacked made the camera move too subtle to notice ("viewer didn't refresh").
-      if (lvl && !(pres.levels === "cut" && String(pres.cutLevel) === String(lvl))) setLevels("cut", lvl, true);
-      root.updateMatrixWorld(true); flyTo(id); drawRing();
+      selected = id || null;
+      // Keep current levels mode (stacked with adaptive Spotlight cutaway works seamlessly across SFL/FFL and multi-level stairs!).
+      // Only update cutLevel if user is explicitly in storey-cut mode.
+      if (pres.levels === "cut") {
+        const lvl = levelOf(id);
+        if (lvl) pres.cutLevel = lvl;
+      }
+      root.updateMatrixWorld(true);
+      paint();
+      flyTo(id);
+      drawRing();
     }
-    function setView(v) { pres.view = v; camera = v === "plan" ? ortho : persp; controls.enabled = v !== "plan"; orthoControls.enabled = v === "plan"; home(true); }
+    function setView(v) { pres.view = v; camera = v === "plan" ? ortho : persp; controls.enabled = v !== "plan"; orthoControls.enabled = v === "plan"; if (selected) flyTo(selected); else home(true); }
 
     // ---------- Camera ----------
     const tween = { t: 1 };
@@ -642,7 +947,6 @@
       const b = new THREE.Box3();
       ids.forEach(id => {
         const ms = meshesOf(id);
-        // Prefer visible meshes; if none (e.g. volume still hidden), fall back so focus/fly still works.
         const use = ms.some(isShown) ? ms.filter(isShown) : ms;
         use.forEach(m => { m.updateWorldMatrix(true, false); b.expandByObject(m); });
       });
@@ -651,9 +955,28 @@
     function buildingBox() {
       const b = new THREE.Box3();
       const cutIdx = pres.levels === "cut" && pres.cutLevel ? levelIndex(pres.cutLevel) : -1;
+      const cutL = cutIdx >= 0 ? levels[cutIdx] : null;
+      // Prefer core architectural/structural elements so oversized site/ground pads do not dwarf the building in Overview.
+      const coreRoles = new Set(["wall", "curtain", "glass", "door", "roof", "stair", "railing", "struct"]);
+      elements.forEach((ms, key) => {
+        const info = elementInfo.get(key);
+        if (info && !coreRoles.has(info.role)) return;
+        ms.forEach(m => {
+          if (!m || m.userData.isStairProxy || !isShown(m)) return;
+          const L = m.userData.levelRef;
+          if (cutL && L && Math.abs(L.elev - cutL.elev) > ELEV_PAIR_TOL) return;
+          m.updateWorldMatrix(true, false);
+          b.expandByObject(m);
+        });
+      });
+      if (!b.isEmpty()) {
+        if (cutL) b.max.y = Math.min(b.max.y, clipPlane.constant);
+        return b;
+      }
       levels.forEach(L => {
-        if (!L.group.visible || (cutIdx >= 0 && L.index !== cutIdx)) return;
-        const lb = L.box.clone(); lb.min.y += offsetOf(L); lb.max.y = cutIdx >= 0 ? L.elev + offsetOf(L) + CUT_H + 0.05 : lb.max.y + offsetOf(L);
+        if (!L.group.visible) return;
+        if (cutL && Math.abs(L.elev - cutL.elev) > ELEV_PAIR_TOL) return;
+        const lb = L.box.clone(); lb.min.y += offsetOf(L); lb.max.y = cutL ? Math.min(lb.max.y + offsetOf(L), clipPlane.constant) : lb.max.y + offsetOf(L);
         b.union(lb);
       });
       return b.isEmpty() ? bounds.clone() : b;
@@ -676,36 +999,87 @@
       if (instant || reduced()) { persp.position.copy(to.pos); controls.target.copy(to.tgt); controls.update(); tween.t = 1; return; }
       tween.from = { pos: persp.position.clone(), tgt: controls.target.clone() }; tween.to = to; tween.t = 0;
     }
+    // Smart close-up framing: fits the subject (+ local related causing elements) to ~45% of the viewport and picks the clearest viewing quadrant.
     function flyTo(id) {
-      if (pres.view === "plan") return;
-      const b = bboxIds([id]); if (b.isEmpty()) return;
-      const c = b.getCenter(new THREE.Vector3()), r = Math.max(4, b.getSize(new THREE.Vector3()).length());
-      const dir = new THREE.Vector3(0.55, 0.85, 0.6).normalize();
-      go({ pos: c.clone().add(dir.multiplyScalar(r * 1.3 + 16)), tgt: c }, false);
+      const b = subjectBox(id, true);
+      if (b.isEmpty()) return;
+      const c = b.getCenter(new THREE.Vector3());
+      const sz = b.getSize(new THREE.Vector3());
+      if (pres.view === "plan") {
+        const spanX = Math.max(4.5, sz.x * 2.6), spanZ = Math.max(4.5, sz.z * 2.6);
+        ortho.up.set(0, 0, -1); ortho.position.set(c.x, b.max.y + 120, c.z + 0.001); ortho.lookAt(c.x, c.y, c.z); orthoControls.target.set(c.x, c.y, c.z);
+        fitOrtho(spanX, spanZ); orthoControls.update(); return;
+      }
+      const radius = Math.max(1.1, sz.length() * 0.5);
+      const vfov = THREE.MathUtils.degToRad(persp.fov), hfov = 2 * Math.atan(Math.tan(vfov / 2) * persp.aspect);
+      const minFov = Math.min(vfov, hfov);
+      const dist = Math.max(3.6, Math.min(26, (radius / Math.sin(minFov / 2)) * 1.12 * fitScale()));
+
+      // Score candidate 3/4 viewpoints so we avoid staring straight through exterior/core walls (including related host walls!).
+      const cands = [
+        new THREE.Vector3(-0.62, 0.72, 0.58), // SW-looking-NE (inside stairwell cutaway)
+        new THREE.Vector3(-0.62, 0.72, -0.58),// NW
+        new THREE.Vector3(0.62, 0.72, 0.58),  // SE
+        new THREE.Vector3(0.62, 0.72, -0.58), // NE
+      ].map(v => v.normalize());
+      const subjectOnly = new Set([String(id), keyOf(id)]);
+      const sbTarget = subjectBox(id, false);
+      const aimPt = sbTarget.isEmpty() ? c : sbTarget.getCenter(new THREE.Vector3());
+      const blockers = pickables.filter(m => isShown(m) && (m.userData.role === "wall" || m.userData.role === "slab") && !subjectOnly.has(m.userData.id));
+      let bestDir = cands[0], bestScore = Infinity;
+      for (const dir of cands) {
+        const origin = c.clone().add(dir.clone().multiplyScalar(dist));
+        const aimDist = origin.distanceTo(aimPt);
+        ray.set(origin, aimPt.clone().sub(origin).normalize());
+        const hits = ray.intersectObjects(blockers, false).filter(h => h.distance < aimDist - 0.12 && (clipPlane.constant > 1e5 || clipPlane.distanceToPoint(h.point) >= 0 || (h.object.material && (!h.object.material.clippingPlanes || h.object.material.clippingPlanes.length === 0))));
+        // Penalize related walls heavily so we view the defect from the open interior face rather than behind the wall.
+        const score = hits.reduce((acc, h) => acc + ((relatedOfSubj.get(id) && relatedOfSubj.get(id).has(h.object.userData.id)) ? 5 : 1), 0);
+        if (score < bestScore) { bestScore = score; bestDir = dir; if (score === 0) break; }
+      }
+      go({ pos: c.clone().add(bestDir.clone().multiplyScalar(dist)), tgt: c }, false);
     }
     function flyToIds(ids) {
       const b = new THREE.Box3(); ids.forEach(id => { const bb = bboxIds([String(id)]); if (!bb.isEmpty()) b.union(bb); });
       if (b.isEmpty()) return false;
-      const c = b.getCenter(new THREE.Vector3()), r = Math.max(4, b.getSize(new THREE.Vector3()).length());
-      go({ pos: c.clone().add(new THREE.Vector3(0.55, 0.85, 0.6).normalize().multiplyScalar(r * 1.3 + 16)), tgt: c }, false); return true;
+      const c = b.getCenter(new THREE.Vector3()), radius = Math.max(1.2, b.getSize(new THREE.Vector3()).length() * 0.5);
+      const dist = Math.max(4.0, Math.min(30, radius * 3.2));
+      go({ pos: c.clone().add(new THREE.Vector3(-0.6, 0.72, 0.58).normalize().multiplyScalar(dist)), tgt: c }, false); return true;
     }
     function fitOrtho(w, d) { const a = W() / Math.max(1, H()); let hw = w / 2, hh = d / 2; if (hw / hh > a) hh = hw / a; else hw = hh * a; Object.assign(ortho, { left: -hw, right: hw, top: hh, bottom: -hh, zoom: 1 }); ortho.updateProjectionMatrix(); }
 
     function drawRing() {
-      while (ringGroup.children.length) ringGroup.remove(ringGroup.children[0]);
+      clearGroup(ringGroup);
       if (!selected) return;
-      const b = bboxIds([selected]); if (b.isEmpty()) return;
-      const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3()), r = Math.max(0.9, Math.min(4.5, Math.max(s.x, s.z) * 0.55));
-      [[r, r + 0.14, 0.95], [r + 0.38, r + 0.44, 0.4]].forEach(([a, z, op]) => { const m = new THREE.Mesh(new THREE.RingGeometry(a, z, 64), M.ring.clone()); m.material.opacity = op; m.rotation.x = -Math.PI / 2; m.position.set(c.x, b.min.y + 0.08, c.z); m.renderOrder = 10; ringGroup.add(m); });
+      const b = subjectBox(selected, false); if (b.isEmpty()) return;
+      const sb = subj.get(selected);
+      const stt = (sb && sb.status) || "fail";
+      const ringCol = col(`--${stt}`, "#c23b22");
+      const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+      const r = Math.max(0.55, Math.min(3.2, Math.max(s.x, s.z) * 0.58));
+      [[r, r + 0.08, 0.92], [r + 0.22, r + 0.26, 0.42]].forEach(([a, z, op]) => {
+        const mat = new THREE.MeshBasicMaterial({ color: ringCol, transparent: true, opacity: op, depthTest: false, side: THREE.DoubleSide });
+        const m = new THREE.Mesh(new THREE.RingGeometry(a, z, 64), mat);
+        m.rotation.x = -Math.PI / 2;
+        m.position.set(c.x, b.min.y + 0.04, c.z);
+        m.renderOrder = 10;
+        ringGroup.add(m);
+      });
     }
-    function select(id, fromPick) { selected = id || null; drawRing(); if (fromPick) listeners.select.forEach(f => f(selected)); }
+    function select(id, fromPick) {
+      const changed = selected !== (id || null);
+      selected = id || null;
+      if (changed) paint();
+      drawRing();
+      if (fromPick) listeners.select.forEach(f => f(selected));
+    }
 
     // ---------- Picking ----------
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
     function hitAt(cx, cy) {
       const r = renderer.domElement.getBoundingClientRect();
       ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera);
-      return ray.intersectObjects(pickables.filter(m => isShown(m) && m.material !== M.xrayFill && m.material !== M.ghost), false).filter(h => clipPlane.constant > 1e5 || clipPlane.distanceToPoint(h.point) >= 0);
+      const ignored = new Set([M.xrayFill, M.ghost, M.focusWall]);
+      return ray.intersectObjects(pickables.filter(m => isShown(m) && !ignored.has(m.material)), false).filter(h => clipPlane.constant > 1e5 || clipPlane.distanceToPoint(h.point) >= 0 || (h.object.material && (!h.object.material.clippingPlanes || h.object.material.clippingPlanes.length === 0)));
     }
     function subjectFromHits(hits) {
       for (const h of hits) {
@@ -716,7 +1090,6 @@
         if (info && info.elementId != null) {
           const eid = String(info.elementId);
           if (subj.has(eid)) return eid;
-          if (subjOfEl.has(key)) return subjOfEl.get(key);
           const hit = [...subj.values()].find(s => String(s.revit_id) === eid || String(s.id) === eid);
           if (hit) return hit.id;
         }
@@ -743,23 +1116,21 @@
     function occluded(v, own) {
       const origin = camera.isOrthographicCamera ? new THREE.Vector3(v.x, camera.position.y, v.z) : camera.position.clone();
       const dist = origin.distanceTo(v); ray.set(origin, v.clone().sub(origin).normalize());
-      const hits = ray.intersectObjects(pickables.filter(m => isShown(m) && m.material !== M.glass && m.material !== M.ghost && m.material !== M.xrayFill && m.userData.kind !== "zone" && m.userData.role !== "volume"), false)
-        .filter(h => h.distance < dist - 0.4 && (clipPlane.constant > 1e5 || clipPlane.distanceToPoint(h.point) >= 0));
+      const seeThrough = new Set([M.glass, M.ghost, M.xrayFill, M.focusWall, M.contextDim]);
+      const hits = ray.intersectObjects(pickables.filter(m => isShown(m) && !seeThrough.has(m.material) && m.userData.kind !== "zone" && m.userData.role !== "volume"), false)
+        .filter(h => h.distance < dist - 0.35 && (clipPlane.constant > 1e5 || clipPlane.distanceToPoint(h.point) >= 0));
       return hits.length > 0 && !own.includes(hits[0].object.userData.id);
     }
     function anchorOf(id) {
       const sb = subj.get(id);
-      // Clash / clearance volumes: pin on the overlay box, not on a long host duct that only
-      // shares revit_id with the subject (that put numbered pins metres away from the clash).
       let b = new THREE.Box3();
       if (sb && sb.geometry) {
         const zones = (elements.get(String(id)) || []).filter(m => m && m.userData && m.userData.kind === "zone");
         zones.forEach(m => { m.updateWorldMatrix(true, false); b.expandByObject(m); });
       }
-      if (b.isEmpty()) b = bboxIds([id]);
+      if (b.isEmpty()) b = subjectBox(id, false);
       if (b.isEmpty()) return null;
-      const v = b.getCenter(new THREE.Vector3()); v.y = Math.min(b.max.y, v.y + 0.6);
-      if (clipPlane.constant < 1e5 && clipPlane.distanceToPoint(v) < 0) v.y = clipPlane.constant - 0.1;
+      const v = b.getCenter(new THREE.Vector3()); v.y = Math.min(b.max.y + 0.12, v.y + 0.55);
       const s = toScreen(v); if (!s) return null;
       return Object.assign(s, { occluded: occluded(v, [id, keyOf(id), ...((sb && sb.related) || []).map(String)]) });
     }
@@ -775,8 +1146,8 @@
       if (!running) return;
       let moving = false;
       levels.forEach(L => { if (Math.abs(L.group.position.y - L.targetY) > 0.005) { L.group.position.y += (L.targetY - L.group.position.y) * 0.14; moving = true; } });
-      if (moving) { const cutIdx = pres.levels === "cut" && pres.cutLevel ? levelIndex(pres.cutLevel) : -1; const low = pres.show === "in-context" && cutIdx < 0; levels.forEach(L => { L.lowPlane.constant = low ? L.elev + L.group.position.y + LOW_WALL : 1e6; }); placeScaleBar(); if (selected) drawRing(); }
-      if (tween.t < 1 && tween.to) { tween.t = Math.min(1, tween.t + 1 / 42); const k = 1 - Math.pow(1 - tween.t, 4); persp.position.lerpVectors(tween.from.pos, tween.to.pos, k); controls.target.lerpVectors(tween.from.tgt, tween.to.tgt, k); }
+      if (moving) { const cutIdx = pres.levels === "cut" && pres.cutLevel ? levelIndex(pres.cutLevel) : -1; const low = pres.show === "in-context" && cutIdx < 0; levels.forEach(L => { L.lowPlane.constant = low ? L.elev + L.group.position.y + LOW_WALL : 1e6; }); placeScaleBar(); if (selected) { drawRing(); rebuildFocusFx(); } }
+      if (tween.t < 1 && tween.to) { tween.t = Math.min(1, tween.t + 1 / 36); const k = 1 - Math.pow(1 - tween.t, 4); persp.position.lerpVectors(tween.from.pos, tween.to.pos, k); controls.target.lerpVectors(tween.from.tgt, tween.to.tgt, k); }
       (camera === persp ? controls : orthoControls).update();
       camera.getWorldDirection(camDir);
       const xray = pres.show === "failures-only";
@@ -789,7 +1160,7 @@
     ro.observe(container);
 
     return {
-      loadMesh, applyDelta, loadSample, setSpec, clearSpec, setShow, setLevels, setExplodeScale, getExplodeScale, setView, home, select, flyTo, flyToIds, focusOn,
+      loadMesh, applyDelta, loadSample, setSpec, clearSpec, setShow, setFocus, setLevels, setExplodeScale, getExplodeScale, setView, home, select, flyTo, flyToIds, focusOn,
       linkList() {
         const by = new Map();
         elementInfo.forEach(info => {
@@ -817,7 +1188,6 @@
           row.count += 1;
           if (!info.linkId) row.name = "Host";
           models.set(id, row);
-          // Categories follow the Models checkboxes above — only count what is still shown.
           if (hiddenModels.has(id)) return;
           roles.set(role, (roles.get(role) || 0) + 1);
         });
@@ -855,9 +1225,19 @@
       get presentation() { return { ...pres }; }, get selected() { return selected; }, get hasModel() { return levels.length > 0; }, get source() { return source; },
       get levelList() { return levels.map(l => ({ id: l.id, name: l.name })); },
       info(id) { return elementInfo.get(String(id)); },
+      relatedInfos(id) {
+        const rset = relatedOfSubj.get(id);
+        if (!rset) return [];
+        const out = [], seen = new Set();
+        rset.forEach(k => {
+          const inf = elementInfo.get(k);
+          if (inf && !seen.has(inf.elementId)) { seen.add(inf.elementId); out.push(inf); }
+        });
+        return out;
+      },
       setRendering(on) { running = !!on; },
       on(evt, fn) { (listeners[evt] = listeners[evt] || []).push(fn); }, onHover(fn) { hoverCb = fn; },
-      retheme() { linkMatCache.clear(); makeMaterials(); root.traverse(o => { if (o.isMesh && o.userData.role && !o.parent.userData.overlay) o.material = styleLinkMaterial(o, matFor(o.userData.role, o.userData.levelRef, o.userData.displayColor, o.userData.glazed)); }); if (spec) buildOverlays(); paint(); drawRing(); },
+      retheme() { linkMatCache.clear(); makeMaterials(); root.traverse(o => { if (o.isMesh && o.userData.role && !o.parent.userData.overlay && !o.userData.isStairProxy) o.material = styleLinkMaterial(o, matFor(o.userData.role, o.userData.levelRef, o.userData.displayColor, o.userData.glazed)); }); if (spec) buildOverlays(); paint(); drawRing(); },
       dispose() { cancelAnimationFrame(raf); ro.disconnect(); renderer.dispose(); },
     };
   }
