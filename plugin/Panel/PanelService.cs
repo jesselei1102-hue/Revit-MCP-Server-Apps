@@ -1,10 +1,14 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Autodesk.Revit.UI;
 using Microsoft.Web.WebView2.Core;
@@ -13,8 +17,9 @@ using Microsoft.Web.WebView2.Wpf;
 namespace revit_mcp_plugin.Panel
 {
     /// <summary>
-    /// One dockable Agent Canvas: Model (3D) + Dynamic Report (panel_show_report).
-    /// Schedule / GBP are not hosted in the panel (use Cursor MCP Apps instead).
+    /// Modeless floating Agent Canvas window: Model (3D) + Dynamic Report (panel_show_report).
+    /// Resizable, maximizable, movable to secondary monitors, owned by Revit's main window,
+    /// and hidden (not disposed) on close so WebView2 state stays warm and instant.
     /// </summary>
     internal sealed class PanelService
     {
@@ -23,6 +28,12 @@ namespace revit_mcp_plugin.Panel
         public static PanelService Instance => _instance ??= new PanelService();
 
         private readonly DockablePaneId _paneId = new DockablePaneId(new Guid(PanelBuildInfo.PaneGuid));
+        private readonly object _queueLock = new object();
+        private readonly List<string> _pendingMessages = new List<string>();
+
+        private Window _window;
+        private string _windowTitle = "MCP Agent Canvas";
+        private bool _shuttingDown;
 
         private Grid _view;
         private Grid _content;
@@ -32,6 +43,7 @@ namespace revit_mcp_plugin.Panel
         private Grid _webViewHost;
         private TextBlock _fallback;
         private bool _webViewStarted;
+        private bool _jsReady;
         private string _activeSurface = "model";
 
         private bool _registered;
@@ -52,15 +64,47 @@ namespace revit_mcp_plugin.Panel
 
         public void PostWebMessage(string json)
         {
+            if (string.IsNullOrEmpty(json)) return;
+
             WebView2 target = _webView;
-            if (target == null || !_webViewStarted)
+            if (target == null || !_webViewStarted || !_jsReady)
             {
-                WritePanelLog("post_web_message_skipped webview_not_ready");
+                lock (_queueLock)
+                {
+                    if (_pendingMessages.Count >= 64) _pendingMessages.RemoveAt(0);
+                    _pendingMessages.Add(json);
+                }
+                WritePanelLog("post_web_message_queued bytes=" + json.Length + " started=" + _webViewStarted + " jsReady=" + _jsReady);
                 return;
             }
 
-            WritePanelLog("post_web_message bytes=" + (json?.Length ?? 0) + " surface=" + _activeSurface);
+            WritePanelLog("post_web_message bytes=" + json.Length + " surface=" + _activeSurface);
+            DispatchWebMessage(target, json);
+        }
 
+        internal void NotifyJsReady()
+        {
+            _jsReady = true;
+            List<string> toFlush = null;
+            lock (_queueLock)
+            {
+                if (_pendingMessages.Count > 0)
+                {
+                    toFlush = new List<string>(_pendingMessages);
+                    _pendingMessages.Clear();
+                }
+            }
+
+            WebView2 target = _webView;
+            if (toFlush == null || target == null || !_webViewStarted) return;
+
+            WritePanelLog("flushing_queued_messages count=" + toFlush.Count);
+            foreach (string msg in toFlush)
+                DispatchWebMessage(target, msg);
+        }
+
+        private void DispatchWebMessage(WebView2 target, string json)
+        {
             void Send()
             {
                 try
@@ -88,14 +132,15 @@ namespace revit_mcp_plugin.Panel
                 if (next != "report") next = "model";
 
                 _activeSurface = next;
-                if (_title != null)
-                    _title.Text = next == "report" ? "Agent Canvas · Report" : "Agent Canvas · Model";
+                string label = next == "report" ? "Agent Canvas · Report" : "Agent Canvas · Model";
+                if (_title != null) _title.Text = label;
+                if (_window != null) _window.Title = label;
                 WritePanelLog("surface=main:" + next);
             }
 
             if (_view == null)
             {
-                WritePanelLog("set_surface_skipped view_not_created");
+                _activeSurface = (surface ?? "model").Trim().ToLowerInvariant() == "report" ? "report" : "model";
                 return;
             }
 
@@ -108,8 +153,9 @@ namespace revit_mcp_plugin.Panel
         public void Register(UIControlledApplication application, string paneTitle)
         {
             if (_registered) return;
-            application.RegisterDockablePane(_paneId, paneTitle ?? "MCP Agent Canvas", new PanelDockablePaneProvider());
+            _windowTitle = string.IsNullOrWhiteSpace(paneTitle) ? "MCP Agent Canvas" : paneTitle;
             _registered = true;
+            WritePanelLog("registered_floating_window title=" + _windowTitle);
         }
 
         internal void CreateView()
@@ -123,18 +169,63 @@ namespace revit_mcp_plugin.Panel
             var chrome = new Grid
             {
                 Background = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x22)),
-                Height = 34,
+                Height = 30,
             };
+            chrome.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            chrome.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             _title = new TextBlock
             {
-                Text = "Agent Canvas",
+                Text = _activeSurface == "report" ? "Agent Canvas · Report" : "Agent Canvas · Model",
                 Foreground = Brushes.White,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(10, 0, 10, 0),
             };
+            Grid.SetColumn(_title, 0);
             chrome.Children.Add(_title);
+
+            var tools = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0),
+            };
+
+            var pinBtn = new System.Windows.Controls.Primitives.ToggleButton
+            {
+                Content = "📌 Pin on Top",
+                FontSize = 11,
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(0, 0, 6, 0),
+                Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x34)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "Keep Agent Canvas above all windows (even outside Revit).",
+            };
+            pinBtn.Checked += (_, __) => { if (_window != null) _window.Topmost = true; };
+            pinBtn.Unchecked += (_, __) => { if (_window != null) _window.Topmost = false; };
+            tools.Children.Add(pinBtn);
+
+            var reloadBtn = new Button
+            {
+                Content = "⟳ Reload",
+                FontSize = 11,
+                Padding = new Thickness(8, 2, 8, 2),
+                Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x34)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "Reload panel-view/index.html from disk.",
+            };
+            reloadBtn.Click += (_, __) => ReloadWebView();
+            tools.Children.Add(reloadBtn);
+
+            Grid.SetColumn(tools, 1);
+            chrome.Children.Add(tools);
+
             Grid.SetRow(chrome, 0);
             _view.Children.Add(chrome);
 
@@ -146,14 +237,72 @@ namespace revit_mcp_plugin.Panel
             _content.Children.Add(_webViewHost);
         }
 
-        public bool Toggle(UIApplication uiApp)
+        private Window EnsureWindow(UIApplication uiApp)
         {
-            if (!_registered) return false;
+            if (_window != null) return _window;
+
+            CreateView();
+
+            Rect workArea = SystemParameters.WorkArea;
+            double width = Math.Max(720, Math.Min(1280, workArea.Width * 0.80));
+            double height = Math.Max(520, Math.Min(840, workArea.Height * 0.84));
+
+            _window = new Window
+            {
+                Title = _windowTitle,
+                Content = _view,
+                Width = width,
+                Height = height,
+                MinWidth = 540,
+                MinHeight = 420,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                ResizeMode = ResizeMode.CanResize,
+                WindowStyle = WindowStyle.SingleBorderWindow,
+                ShowInTaskbar = true,
+                Background = new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x14)),
+            };
+
+            IntPtr ownerHandle = ResolveRevitOwnerHandle(uiApp);
+            if (ownerHandle != IntPtr.Zero)
+            {
+                try { new WindowInteropHelper(_window).Owner = ownerHandle; }
+                catch (Exception ex) { WritePanelLog("set_owner_failed: " + ex.Message); }
+            }
+
+            _window.Closing += (_, args) =>
+            {
+                if (_shuttingDown) return;
+                args.Cancel = true;
+                _window.Hide();
+            };
+
+            WritePanelLog($"created_floating_window size={Math.Round(width)}x{Math.Round(height)}");
+            return _window;
+        }
+
+        private static IntPtr ResolveRevitOwnerHandle(UIApplication uiApp)
+        {
             try
             {
-                DockablePane pane = uiApp.GetDockablePane(_paneId);
-                if (pane.IsShown()) { pane.Hide(); return false; }
-                pane.Show();
+                if (uiApp != null && uiApp.MainWindowHandle != IntPtr.Zero)
+                    return uiApp.MainWindowHandle;
+            }
+            catch { }
+
+            try { return Process.GetCurrentProcess().MainWindowHandle; }
+            catch { return IntPtr.Zero; }
+        }
+
+        public bool Toggle(UIApplication uiApp)
+        {
+            try
+            {
+                if (_window != null && _window.IsVisible)
+                {
+                    _window.Hide();
+                    return false;
+                }
+                Show(uiApp);
                 return true;
             }
             catch (Exception ex)
@@ -166,20 +315,45 @@ namespace revit_mcp_plugin.Panel
 
         public void Show(UIApplication uiApp)
         {
-            if (!_registered || uiApp == null) return;
             try
             {
-                DockablePane pane = uiApp.GetDockablePane(_paneId);
-                if (!pane.IsShown()) pane.Show();
-                // HTML/JS live on disk under panel-view; re-navigate so ribbon "Model Panel"
-                // picks up fixes without a full Revit restart.
-                ReloadWebView();
+                void Open()
+                {
+                    Window win = EnsureWindow(uiApp);
+                    if (!win.IsVisible) win.Show();
+                    if (win.WindowState == WindowState.Minimized) win.WindowState = WindowState.Normal;
+                    win.Activate();
+                }
+
+                if (_window != null && !_window.Dispatcher.CheckAccess())
+                    _window.Dispatcher.Invoke(Open);
+                else if (Application.Current != null && !Application.Current.Dispatcher.CheckAccess())
+                    Application.Current.Dispatcher.Invoke(Open);
+                else
+                    Open();
             }
             catch (Exception ex)
             {
                 _lastError = ex.Message;
                 WritePanelLog("show_failed: " + ex);
             }
+        }
+
+        public void CloseForShutdown()
+        {
+            _shuttingDown = true;
+            if (_window == null) return;
+            try
+            {
+                void CloseWin()
+                {
+                    try { _window?.Close(); } catch { }
+                    _window = null;
+                }
+                if (_window.Dispatcher.CheckAccess()) CloseWin();
+                else _window.Dispatcher.Invoke(CloseWin);
+            }
+            catch { }
         }
 
         /// <summary>Re-load panel-view/index.html from disk (cache-bust for JS/CSS fixes).</summary>
@@ -193,6 +367,7 @@ namespace revit_mcp_plugin.Panel
                 try
                 {
                     if (target.CoreWebView2 == null) return;
+                    _jsReady = false;
                     target.CoreWebView2.Navigate("https://panel.local/index.html");
                     WritePanelLog("webview_reload host=panel.local");
                 }

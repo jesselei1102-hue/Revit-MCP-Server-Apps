@@ -159,7 +159,12 @@
         M["halo-" + st] = new THREE.MeshBasicMaterial({ color: sc, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
         M["xray-sel-" + st] = new THREE.MeshBasicMaterial({ color: sc, transparent: true, opacity: 0.22, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
         M["edge-sel-" + st] = new THREE.LineBasicMaterial({ color: sc, depthTest: false, transparent: true, opacity: 0.92 });
+        M["route-" + st] = LU(sc, { transparent: true, opacity: 0.96, emissive: sc, emissiveIntensity: 0.45 });
+        M["route-dim-" + st] = LU(sc, { transparent: true, opacity: 0.2, depthWrite: false, emissive: sc, emissiveIntensity: 0.14 });
       });
+      const exitCol = col("--pass", "#16a34a");
+      M.routeExit = LU(exitCol, { transparent: true, opacity: 0.96, emissive: exitCol, emissiveIntensity: 0.42 });
+      M.routeExitDim = LU(exitCol, { transparent: true, opacity: 0.22, depthWrite: false });
       levels.forEach(Lv => { Lv.mats = {}; });
     }
 
@@ -568,14 +573,279 @@
             }
           }
         } else {
-          const ms = meshesOf(s.id); if (!ms.length) return;
-          const b = new THREE.Box3(); ms.forEach(m => { m.updateWorldMatrix(true, false); b.expandByObject(m); });
-          const c = b.getCenter(new THREE.Vector3()); L.group.worldToLocal(c);
-          if ((pres.overlays.includes("measure") || (s.measure && s.measure.text)) && mText) {
-            measures.push({ id: s.id, group: L.group, mid: new THREE.Vector3(c.x, b.max.y + 0.35 - offsetOf(L), c.z), text: mText, sub: mSub });
+          const ms = meshesOf(s.id);
+          if (ms.length) {
+            const b = new THREE.Box3(); ms.forEach(m => { m.updateWorldMatrix(true, false); b.expandByObject(m); });
+            const c = b.getCenter(new THREE.Vector3()); L.group.worldToLocal(c);
+            if ((pres.overlays.includes("measure") || (s.measure && s.measure.text)) && mText) {
+              measures.push({ id: s.id, group: L.group, mid: new THREE.Vector3(c.x, b.max.y + 0.35 - offsetOf(L), c.z), text: mText, sub: mSub });
+            }
+            if (ms[0].userData.kind === "door") { const hl = new THREE.Mesh(new THREE.CircleGeometry(0.85, 40), M["halo-" + s.status]); hl.rotation.x = -Math.PI / 2; hl.position.set(c.x, y0 + 0.07, c.z); hl.renderOrder = 3; L.overlay.add(hl); }
           }
-          if (ms[0].userData.kind === "door") { const hl = new THREE.Mesh(new THREE.CircleGeometry(0.85, 40), M["halo-" + s.status]); hl.rotation.x = -Math.PI / 2; hl.position.set(c.x, y0 + 0.07, c.z); hl.renderOrder = 3; L.overlay.add(hl); }
         }
+
+        // Render 3D evacuation / travel route paths (s.paths[] or s.path) with glowing tubes, directional arrowheads, and start/exit beacons.
+        const rawPaths = Array.isArray(s.paths) ? s.paths : (s.path ? [Array.isArray(s.path) ? { points: s.path } : s.path] : []);
+        if (rawPaths.length) {
+          const upAxis = new THREE.Vector3(0, 1, 0);
+          rawPaths.forEach((rp, rIdx) => {
+            const ptsRaw = Array.isArray(rp) ? rp : (rp && Array.isArray(rp.points) ? rp.points : []);
+            if (ptsRaw.length < 2) return;
+            const zOff = (rp && typeof rp.z === "number") ? rp.z : 0.45;
+            const baseRad = (rp && typeof rp.radius === "number") ? rp.radius : 0.13;
+            const baseSt = (rp && rp.status && M["route-" + rp.status]) ? rp.status : (M["route-" + s.status] ? s.status : "fail");
+            const contSt = (rp && rp.continueStatus && M["route-" + rp.continueStatus]) ? rp.continueStatus : "attention";
+            const deadIdx = (rp && typeof rp.deadEndIndex === "number") ? rp.deadEndIndex : -1;
+            const vpts = ptsRaw.map(pt => Array.isArray(pt)
+              ? new THREE.Vector3(pt[0], y0 + (typeof pt[2] === "number" ? pt[2] : zOff), -pt[1])
+              : new THREE.Vector3(pt.x, y0 + (typeof pt.z === "number" ? pt.z : zOff), -pt.y));
+
+            const addRouteMesh = (mesh, stName, isExit) => {
+              mesh.renderOrder = 9;
+              mesh.userData.routeSubj = s.id;
+              mesh.userData.routeMat = isExit ? M.routeExit : M["route-" + stName];
+              mesh.userData.routeDimMat = isExit ? M.routeExitDim : M["route-dim-" + stName];
+              mesh.material = mesh.userData.routeMat;
+              L.overlay.add(mesh);
+              return mesh;
+            };
+
+            let firstTube = null;
+            let totalLen = 0;
+            for (let i = 0; i < vpts.length - 1; i++) {
+              const a = vpts[i], b = vpts[i + 1];
+              const diff = new THREE.Vector3().subVectors(b, a);
+              const segLen = diff.length();
+              if (segLen < 0.03) continue;
+              totalLen += segLen;
+              const isDead = deadIdx > 0 && i < deadIdx;
+              const segSt = deadIdx > 0 ? (isDead ? "fail" : contSt) : baseSt;
+              const rad = isDead ? baseRad * 1.18 : baseRad;
+
+              const cyl = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, segLen, 10), M["route-" + segSt]);
+              cyl.position.copy(a).addScaledVector(diff, 0.5);
+              cyl.quaternion.setFromUnitVectors(upAxis, diff.clone().normalize());
+              addRouteMesh(cyl, segSt, false);
+              if (!firstTube) firstTube = cyl;
+
+              // Smooth elbow sphere at intermediate corners
+              if (i > 0) {
+                const elbow = new THREE.Mesh(new THREE.SphereGeometry(rad * 1.12, 10, 8), M["route-" + segSt]);
+                elbow.position.copy(a);
+                addRouteMesh(elbow, segSt, false);
+              }
+
+              // Directional arrowhead cones along evacuation travel direction
+              const arrowStep = 4.2;
+              const nArrows = segLen >= 1.8 ? Math.max(1, Math.floor(segLen / arrowStep)) : 0;
+              for (let k = 0; k < nArrows; k++) {
+                const frac = (k + 0.55) / nArrows;
+                const cone = new THREE.Mesh(new THREE.ConeGeometry(rad * 2.25, rad * 4.8, 12), M["route-" + segSt]);
+                cone.position.copy(a).addScaledVector(diff, Math.min(0.88, frac));
+                cone.quaternion.setFromUnitVectors(upAxis, diff.clone().normalize());
+                addRouteMesh(cone, segSt, false);
+              }
+            }
+
+            // Start beacon (remotest corner inside room)
+            const startSt = deadIdx > 0 ? "fail" : baseSt;
+            const startOrb = new THREE.Mesh(new THREE.SphereGeometry(baseRad * 2.4, 14, 12), M["route-" + startSt]);
+            startOrb.position.copy(vpts[0]);
+            addRouteMesh(startOrb, startSt, false);
+            const startPin = new THREE.Mesh(new THREE.CylinderGeometry(baseRad * 0.45, baseRad * 0.45, zOff, 8), M["route-" + startSt]);
+            startPin.position.set(vpts[0].x, y0 + zOff * 0.5, vpts[0].z);
+            addRouteMesh(startPin, startSt, false);
+
+            // Exit beacon (emerald green target ring + marker at exit door)
+            const endPt = vpts[vpts.length - 1];
+            const exitRing = new THREE.Mesh(new THREE.RingGeometry(baseRad * 2.0, baseRad * 3.6, 24), M.routeExit);
+            exitRing.rotation.x = -Math.PI / 2;
+            exitRing.position.set(endPt.x, y0 + 0.08, endPt.z);
+            addRouteMesh(exitRing, "pass", true);
+            const exitCap = new THREE.Mesh(new THREE.CylinderGeometry(baseRad * 1.4, baseRad * 1.4, 0.75, 14), M.routeExit);
+            exitCap.position.set(endPt.x, y0 + 0.42, endPt.z);
+            addRouteMesh(exitCap, "pass", true);
+
+            // Mid-path measure label when no geometry box already created one
+            if (rIdx === 0 && !s.geometry && mText) {
+              const midPt = vpts[Math.floor(vpts.length / 2)].clone();
+              midPt.y += 0.65;
+              measures.push({ id: s.id, group: L.group, mid: midPt, text: mText, sub: mSub });
+            }
+            if (rIdx === 0 && !s.geometry && firstTube) {
+              reg(s.id, firstTube, { kind: "route", level: L.id, label: s.label });
+            }
+          });
+        }
+
+        const upAxis2 = new THREE.Vector3(0, 1, 0);
+        const toV3 = (pt, defZ, absZ) => {
+          const x = Array.isArray(pt) ? pt[0] : pt.x;
+          const y = Array.isArray(pt) ? pt[1] : pt.y;
+          const rawZ = Array.isArray(pt) ? pt[2] : pt.z;
+          const zVal = typeof rawZ === "number" ? (absZ ? rawZ : y0 + rawZ) : (y0 + defZ);
+          return new THREE.Vector3(x, zVal, -y);
+        };
+        const bindSubjOverlay = (mesh, stName, isLine) => {
+          mesh.renderOrder = isLine ? 10 : 8;
+          mesh.userData.routeSubj = s.id;
+          const mat = isLine ? (M["vedge-" + stName] || M.dim) : (M["route-" + stName] || M["route-" + s.status] || M["route-fail"]);
+          const dimMat = isLine ? (M["vedge-dim-" + stName] || M.dim) : (M["route-dim-" + stName] || M["route-dim-" + s.status] || M["route-dim-fail"]);
+          mesh.userData.routeMat = mat;
+          mesh.userData.routeDimMat = dimMat;
+          mesh.material = mat;
+          L.overlay.add(mesh);
+          return mesh;
+        };
+
+        // Render exact 3D pinch-point clearance calipers (subjects[].clearances[]: headroom, separation, width).
+        const rawClears = Array.isArray(s.clearances) ? s.clearances : [];
+        rawClears.forEach((cl, cIdx) => {
+          if (!cl || !cl.from || !cl.to) return;
+          const absZ = !!cl.absoluteZ;
+          const a = toV3(cl.from, 0.5, absZ), b = toV3(cl.to, 0.5, absZ);
+          const diff = new THREE.Vector3().subVectors(b, a);
+          const len = diff.length();
+          if (len < 0.01) return;
+          const stName = (cl.status && M["route-" + cl.status]) ? cl.status : (M["route-" + s.status] ? s.status : "fail");
+          const rad = typeof cl.radius === "number" ? cl.radius : 0.055;
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len, 10));
+          rod.position.copy(a).addScaledVector(diff, 0.5);
+          rod.quaternion.setFromUnitVectors(upAxis2, diff.clone().normalize());
+          bindSubjOverlay(rod, stName, false);
+          [a, b].forEach(endP => {
+            const cap = new THREE.Mesh(new THREE.SphereGeometry(rad * 2.4, 12, 10));
+            cap.position.copy(endP);
+            bindSubjOverlay(cap, stName, false);
+            const disc = new THREE.Mesh(new THREE.CylinderGeometry(rad * 3.4, rad * 3.4, 0.035, 16));
+            disc.position.copy(endP);
+            disc.quaternion.setFromUnitVectors(upAxis2, diff.clone().normalize());
+            bindSubjOverlay(disc, stName, false);
+          });
+          if (cl.label) {
+            const mid = a.clone().addScaledVector(diff, 0.5);
+            mid.y += 0.22;
+            measures.push({ id: s.id, group: L.group, mid, text: String(cl.label), sub: cl.sub ? String(cl.sub) : "" });
+          }
+          if (cIdx === 0 && !s.geometry && !rawPaths.length) reg(s.id, rod, { kind: "clearance", level: L.id, label: s.label });
+        });
+
+        // Render true non-rectangular spatial boundary polygons (subjects[].polygons[]: rooms, spaces, fire zones).
+        const rawPolys = Array.isArray(s.polygons) ? s.polygons : [];
+        rawPolys.forEach((pg, pIdx) => {
+          const ptsRaw = Array.isArray(pg) ? pg : (pg && Array.isArray(pg.points) ? pg.points : []);
+          if (ptsRaw.length < 3) return;
+          const stName = (pg && pg.status && M["vol-" + pg.status]) ? pg.status : (M["vol-" + s.status] ? s.status : "info");
+          const zOff = (pg && typeof pg.z === "number") ? pg.z : 0.06;
+          const shape = new THREE.Shape();
+          ptsRaw.forEach((pt, idx) => {
+            const px = Array.isArray(pt) ? pt[0] : pt.x;
+            const py = Array.isArray(pt) ? pt[1] : pt.y;
+            if (idx === 0) shape.moveTo(px, py);
+            else shape.lineTo(px, py);
+          });
+          shape.closePath();
+          const fillGeo = new THREE.ShapeGeometry(shape);
+          fillGeo.rotateX(-Math.PI / 2); // (x, y) -> (x, 0, -y), matching Revit XY -> Three XZ!
+          const fillMesh = new THREE.Mesh(fillGeo, M["vol-" + stName]);
+          fillMesh.position.y = y0 + zOff;
+          fillMesh.renderOrder = 5;
+          fillMesh.userData.zoneSubj = s.id;
+          fillMesh.userData.zoneStatus = stName;
+          L.overlay.add(fillMesh);
+
+          const outlinePts = ptsRaw.map(pt => toV3(pt, zOff + 0.05, false));
+          outlinePts.push(outlinePts[0].clone());
+          const outline = new THREE.Line(new THREE.BufferGeometry().setFromPoints(outlinePts), M["vedge-" + stName]);
+          outline.renderOrder = 8;
+          outline.userData.zoneSubj = s.id;
+          outline.userData.zoneEdgeStatus = stName;
+          L.overlay.add(outline);
+          if (pIdx === 0 && !s.geometry && !rawPaths.length && !rawClears.length) reg(s.id, fillMesh, { kind: "zone", level: L.id, label: s.label });
+        });
+
+        // Render room-to-door / shared-wall adjacency graph links (subjects[].links[]).
+        const rawLinks = Array.isArray(s.links) ? s.links : [];
+        rawLinks.forEach((lk, lIdx) => {
+          if (!lk || !lk.from || !lk.to) return;
+          const zOff = typeof lk.z === "number" ? lk.z : 1.15;
+          const arcH = typeof lk.arcHeight === "number" ? lk.arcHeight : 0.85;
+          const a = toV3(lk.from, zOff, false), b = toV3(lk.to, zOff, false);
+          const ctrl = lk.via ? toV3(lk.via, zOff + arcH, false) : a.clone().lerp(b, 0.5).add(new THREE.Vector3(0, arcH, 0));
+          const curve = new THREE.QuadraticBezierCurve3(a, ctrl, b);
+          const stName = (lk.status && M["route-" + lk.status]) ? lk.status : (lk.kind === "wall" ? "info" : (M["route-" + s.status] ? s.status : "attention"));
+          const rad = typeof lk.radius === "number" ? lk.radius : 0.06;
+          const arcMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, rad, 8, false));
+          bindSubjOverlay(arcMesh, stName, false);
+          [a, b].forEach(endP => {
+            const node = new THREE.Mesh(new THREE.SphereGeometry(rad * 2.1, 10, 8));
+            node.position.copy(endP);
+            bindSubjOverlay(node, stName, false);
+          });
+          if (lk.via) {
+            const viaP = toV3(lk.via, zOff, false);
+            const viaNode = new THREE.Mesh(new THREE.OctahedronGeometry(rad * 2.4, 0));
+            viaNode.position.copy(viaP);
+            bindSubjOverlay(viaNode, stName, false);
+          }
+          if (lk.label) {
+            measures.push({ id: s.id, group: L.group, mid: curve.getPoint(0.5).add(new THREE.Vector3(0, 0.25, 0)), text: String(lk.label), sub: "" });
+          }
+          if (lIdx === 0 && !s.geometry && !rawPaths.length && !rawClears.length && !rawPolys.length) reg(s.id, arcMesh, { kind: "route", level: L.id, label: s.label });
+        });
+      });
+
+      // Render 3D compliance heat map (spec.heatmap or spec.heatmaps[]) — mirrors Revit AVF SpatialFieldManager inside Agent Canvas!
+      const heatmaps = Array.isArray(spec.heatmaps) ? spec.heatmaps : (spec.heatmap ? [spec.heatmap] : []);
+      heatmaps.forEach(hm => {
+        if (!hm || !Array.isArray(hm.points) || !hm.points.length) return;
+        const L = levelById(hm.level) || levels[0];
+        if (!L) return;
+        const y0 = L.elev;
+        const vals = hm.points.map(p => Number(p.value)).filter(v => Number.isFinite(v));
+        if (!vals.length) return;
+        const vMin = typeof hm.min === "number" ? hm.min : Math.min(...vals);
+        const vMax = typeof hm.max === "number" ? hm.max : Math.max(...vals);
+        const span = Math.max(1e-6, vMax - vMin);
+        const cMin = new THREE.Color(hm.minColor || "#2ea043").convertSRGBToLinear();
+        const cMid = new THREE.Color(hm.midColor || "#f59e0b").convertSRGBToLinear();
+        const cMax = new THREE.Color(hm.maxColor || "#dc2626").convertSRGBToLinear();
+        const mode = String(hm.mode || "discs").toLowerCase();
+        const radius = typeof hm.radius === "number" ? hm.radius : 0.72;
+        const unit = hm.unit || "";
+
+        hm.points.forEach(pt => {
+          const val = Number(pt.value);
+          if (!Number.isFinite(val)) return;
+          const t = Math.max(0, Math.min(1, (val - vMin) / span));
+          const colC = t <= 0.5 ? cMin.clone().lerp(cMid, t * 2) : cMid.clone().lerp(cMax, (t - 0.5) * 2);
+          const px = pt.x, pz = -pt.y;
+          const zOff = typeof pt.z === "number" ? pt.z : 0.12;
+          const mat = new THREE.MeshBasicMaterial({ color: colC, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
+
+          if (mode === "columns") {
+            const h = Math.max(0.25, 0.3 + t * 2.2);
+            const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.42, radius * 0.42, h, 14), mat);
+            colMesh.position.set(px, y0 + zOff + h * 0.5, pz);
+            colMesh.renderOrder = 7;
+            L.overlay.add(colMesh);
+          } else {
+            const disc = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), mat);
+            disc.rotation.x = -Math.PI / 2;
+            disc.position.set(px, y0 + zOff, pz);
+            disc.renderOrder = 6;
+            L.overlay.add(disc);
+            const rim = new THREE.Mesh(new THREE.RingGeometry(radius * 0.92, radius * 1.12, 24), new THREE.MeshBasicMaterial({ color: colC, transparent: true, opacity: 0.96, side: THREE.DoubleSide }));
+            rim.rotation.x = -Math.PI / 2;
+            rim.position.set(px, y0 + zOff + 0.015, pz);
+            rim.renderOrder = 7;
+            L.overlay.add(rim);
+          }
+
+          if (hm.showLabels && pt.label) {
+            measures.push({ id: hm.id || "__heatmap__", group: L.group, mid: new THREE.Vector3(px, y0 + zOff + (mode === "columns" ? 0.5 + t * 2.2 : 0.4), pz), text: `${val}${unit ? " " + unit : ""}`, sub: String(pt.label) });
+          }
+        });
       });
     }
 
@@ -639,6 +909,14 @@
       }
       meshesOf(id).forEach(m => { m.updateWorldMatrix(true, false); b.expandByObject(m); });
       if (includeRelated && sb) {
+        levels.forEach(L => {
+          L.overlay.children.forEach(c => {
+            if (c.userData && c.userData.routeSubj === id) {
+              c.updateWorldMatrix(true, false);
+              b.expandByObject(c);
+            }
+          });
+        });
         const rset = relatedOfSubj.get(id);
         if (rset) {
           rset.forEach(rk => {
@@ -705,13 +983,19 @@
         L.group.visible = !aboveCut;
         L.lowPlane.constant = 1e6;
 
-        // Style overlay zone visibility/emphasis
+        // Style overlay zone & evacuation route visibility/emphasis
         L.overlay.children.forEach(c => {
-          if (!c.userData || !c.userData.zoneSubj) return;
-          const isSel = c.userData.zoneSubj === selected;
-          if (c.userData.zoneStatus) c.material = (spotlight && !isSel) ? M["vol-dim-" + c.userData.zoneStatus] : M["vol-" + c.userData.zoneStatus];
-          if (c.userData.zoneEdgeStatus) c.material = (spotlight && !isSel) ? M["vedge-dim-" + c.userData.zoneEdgeStatus] : M["vedge-" + c.userData.zoneEdgeStatus];
-          c.visible = true;
+          if (!c.userData) return;
+          if (c.userData.zoneSubj) {
+            const isSel = c.userData.zoneSubj === selected;
+            if (c.userData.zoneStatus) c.material = (spotlight && !isSel) ? M["vol-dim-" + c.userData.zoneStatus] : M["vol-" + c.userData.zoneStatus];
+            if (c.userData.zoneEdgeStatus) c.material = (spotlight && !isSel) ? M["vedge-dim-" + c.userData.zoneEdgeStatus] : M["vedge-" + c.userData.zoneEdgeStatus];
+            c.visible = true;
+          } else if (c.userData.routeSubj) {
+            const isSel = c.userData.routeSubj === selected;
+            c.material = (spotlight && !isSel) ? c.userData.routeDimMat : c.userData.routeMat;
+            c.visible = true;
+          }
         });
 
         L.group.traverse(o => {

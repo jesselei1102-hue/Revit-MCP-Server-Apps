@@ -36,25 +36,25 @@ namespace revit_mcp_plugin.Core
             PushButton toggleButton = mcpPanel.AddItem(toggleData) as PushButton;
             McpToggleButton.Initialize(toggleButton);
 
-            // Agent Canvas dock: Model ribbon only. Schedule/GBP stay in Cursor MCP Apps;
-            // Dynamic Report still reachable via panel_show_report / panel_set_view — no Report ribbon.
+            // Agent Canvas floating window: Model ribbon opens/focuses the floating window;
+            // Toggle button shows or hides it without losing WebView2 state.
             PushButtonData modelData = new PushButtonData(
                 "ID_EXCMD_MCP_PANEL_MODEL",
                 "Model",
                 assemblyPath,
                 "revit_mcp_plugin.Panel.ShowModelViewCommand");
-            modelData.ToolTip = "Open Agent Canvas on the Model (3D) view.";
-            modelData.LongDescription = "Shows the Agent Canvas panel and switches to the 3D model view.";
+            modelData.ToolTip = "Open Agent Canvas floating window on the Model (3D) view.";
+            modelData.LongDescription = "Opens the resizable Agent Canvas floating window and switches to the 3D model view.";
             modelData.AvailabilityClassName = Availability;
             modelData.Image = new BitmapImage(new Uri(resourcePrefix + ";component/Core/Ressources/panel-16.png", UriKind.RelativeOrAbsolute));
             modelData.LargeImage = new BitmapImage(new Uri(resourcePrefix + ";component/Core/Ressources/panel-32.png", UriKind.RelativeOrAbsolute));
 
             PushButtonData hideData = new PushButtonData(
                 RibbonButtonId,
-                "Hide\r\nPanel",
+                "Show/Hide\r\nCanvas",
                 assemblyPath,
                 "revit_mcp_plugin.Panel.TogglePanelCommand");
-            hideData.ToolTip = "Show or hide the Agent Canvas panel.";
+            hideData.ToolTip = "Show or hide the Agent Canvas floating window.";
             hideData.AvailabilityClassName = Availability;
             hideData.Image = new BitmapImage(new Uri(resourcePrefix + ";component/Core/Ressources/panel-16.png", UriKind.RelativeOrAbsolute));
             hideData.LargeImage = new BitmapImage(new Uri(resourcePrefix + ";component/Core/Ressources/panel-32.png", UriKind.RelativeOrAbsolute));
@@ -78,51 +78,15 @@ namespace revit_mcp_plugin.Core
             // HUD "Load Revit view" / pick must work even before MCP is toggled On.
             PickExternalEvent.Register();
             LoadGeometryExternalEvent.Register(application);
-            _uiControlled = application;
-            application.Idling += HideCanvasOnStartup;
 
             return Result.Succeeded;
-        }
-
-        private static UIControlledApplication _uiControlled;
-
-        /// <summary>
-        /// Revit restores the last dock layout, so the canvas can come back open.
-        /// Close it once at startup. The Model ribbon still opens it on demand.
-        /// </summary>
-        private static void HideCanvasOnStartup(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
-        {
-            if (_uiControlled != null)
-            {
-                _uiControlled.Idling -= HideCanvasOnStartup;
-                _uiControlled = null;
-            }
-
-            if (!(sender is UIApplication uiApp))
-                return;
-
-            try
-            {
-                DockablePane pane = uiApp.GetDockablePane(PanelService.Instance.PaneId);
-                if (pane != null && pane.IsShown())
-                    pane.Hide();
-            }
-            catch
-            {
-                // Pane is not ready on the first idle. Leave it; the user can hide it from the ribbon.
-            }
         }
 
         public Result OnShutdown(UIControlledApplication application)
         {
             try
             {
-                if (_uiControlled != null)
-                {
-                    _uiControlled.Idling -= HideCanvasOnStartup;
-                    _uiControlled = null;
-                }
-
+                PanelService.Instance.CloseForShutdown();
                 PanelDocumentSync.Shutdown();
 
                 if (SocketService.Instance.IsRunning)

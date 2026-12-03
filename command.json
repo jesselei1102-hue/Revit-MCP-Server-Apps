@@ -119,6 +119,26 @@
       "assemblyPath": "RevitMCPCommandSet.dll"
     },
     {
+      "commandName": "get_stair_types",
+      "description": "List StairsType elements in the open document",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "get_railing_types",
+      "description": "List RailingType elements in the open document",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "create_stair",
+      "description": "Create a straight-run stair between two levels",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "create_railing",
+      "description": "Create railings on a stair/ramp or along a path",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
       "commandName": "send_code_to_revit",
       "description": "Execute dynamic C# code in Revit with access to the Document and Revit API",
       "assemblyPath": "RevitMCPCommandSet.dll"
@@ -161,6 +181,71 @@
     {
       "commandName": "get_running_revit_instances",
       "description": "Return the connected Revit process Id and open document",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "get_route_analysis_settings",
+      "description": "Read project RouteAnalysisSettings (analysis zone offsets, ignored/excluded categories, minimum length, imports)",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "set_route_analysis_settings",
+      "description": "Update project RouteAnalysisSettings (analysis zone offsets, ignored categories, ignore imports, reveal obstacles)",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "get_paths_of_travel",
+      "description": "List existing PathOfTravel elements with lengths, travel times, rooms, waypoints, and curve polylines",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "create_path_of_travel",
+      "description": "Create single, paired (CreateMultiple), or all-pairs (CreateMapped) PathOfTravel elements in a floor plan view",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "find_shortest_paths",
+      "description": "Compute shortest routes from rooms or start points to exit points/doors using Revit native PathOfTravel solvers",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "update_paths_of_travel",
+      "description": "Recalculate existing PathOfTravel elements (and optionally move start/end points or change line style)",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "modify_path_of_travel_waypoints",
+      "description": "Get, insert, set, or remove waypoints on an existing PathOfTravel element and recalculate",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "set_reveal_obstacles_mode",
+      "description": "Query or toggle Reveal Obstacles Mode for route analysis in a floor plan view",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "get_spatial_boundaries",
+      "description": "Extract Room and Space boundary loops, bounding elements (walls/separation lines), areas, and compliance parameters",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "build_spatial_adjacency_graph",
+      "description": "Build Room-to-Door and Room-to-Room connectivity graph with door widths, swing directions, inner rooms, and exit separation checks",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "measure_element_clearance",
+      "description": "Measure exact 3D Solid/Face clearances, vertical headroom, horizontal widths, and intersections between elements",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "show_analysis_visualization",
+      "description": "Display compliance heat maps or violation markers natively in a Revit view using SpatialFieldManager and AnalysisResultSchema",
+      "assemblyPath": "RevitMCPCommandSet.dll"
+    },
+    {
+      "commandName": "clear_analysis_visualization",
+      "description": "Clear AVF SpatialFieldManager analysis overlays from a view or all views",
       "assemblyPath": "RevitMCPCommandSet.dll"
     }
   ]

@@ -589,6 +589,7 @@ namespace revit_mcp_plugin.Panel
                 case "ready":
                     PanelService.Instance.WritePanelLog("panel_js_ready");
                     ClearError();
+                    PanelService.Instance.NotifyJsReady();
                     break;
                 case "log":
                     PanelService.Instance.WritePanelLog("panel_js_log: " + payload?.ToString(Newtonsoft.Json.Formatting.None));

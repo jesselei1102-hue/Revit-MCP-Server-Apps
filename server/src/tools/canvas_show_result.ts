@@ -15,7 +15,13 @@ const DESCRIPTION = [
   "- one storey with mixed results: model-and-list, in-context, levels cut + view.level;",
   "- 2–8 issues to walk someone through: tour, in-context;",
   "- all pass: model-focus, everything; non-spatial or very long lists: report.",
-  "Derived zones (e.g. a clearance volume) go in subjects[].geometry {level (Revit level id or name), x0,y0,x1,y1 in metres (Revit internal coordinates × 0.3048), z0,z1 metres above that level}; put the causing elements' Revit ids in related[].",
+  "Derived zones (e.g. a clearance volume) go in subjects[].geometry {level (Revit level id or name), x0,y0,x1,y1 in metres (Revit internal coordinates × 0.3048), z0,z1 metres above that level, dimAxis?: 'x'|'y'|'z'}; put the causing elements' Revit ids in related[].",
+  "Rich 3D analysis overlays (all coordinates in metres, Revit internal × 0.3048):",
+  "- Route / Egress paths: subjects[].paths [{points: [[x,y],...], deadEndIndex?, status?, continueStatus?, z?, radius?}] renders glowing 3D route tubes, directional arrowheads, start pin, and green exit beacon.",
+  "- Exact clearances / headroom / door separation: subjects[].clearances [{from: [x,y,z], to: [x,y,z], absoluteZ?, label?, sub?, status?}] renders 3D pinch-point caliper rods and end caps.",
+  "- Spatial room/space boundaries: subjects[].polygons [{points: [[x,y],...], z?, status?}] renders exact non-rectangular floor polygons and raised perimeter outlines.",
+  "- Adjacency graph links: subjects[].links [{from: [x,y], to: [x,y], via?: [x,y], kind?: 'door'|'wall', status?, label?}] renders elevated 3D connectivity arcs.",
+  "- Compliance heat maps: spec.heatmap (or spec.heatmaps[]) {level, points: [{x, y, z?, value, label?}], min?, max?, unit?, mode?: 'discs'|'columns', radius?, showLabels?} renders a 3D green→amber→red scalar field.",
 ].join("\n");
 
 export function registerCanvasShowResultTool(server: McpServer) {
